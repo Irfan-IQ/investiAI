@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from app.schemas.agents import AgentReport, Rebuttal, Thesis
 from app.schemas.common import Mode, RunStatus, new_id, utc_now
@@ -109,6 +109,7 @@ class CompanyInfo(BaseModel):
 
 class CreateRunRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=24)
+    gemini_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512, exclude=True)
 
 
 class ShockRequest(BaseModel):
@@ -117,6 +118,7 @@ class ShockRequest(BaseModel):
     text: str = Field(min_length=1)
     source_url: str | None = Field(default=None, max_length=2048)
     event_type: str | None = Field(default=None, max_length=64)
+    gemini_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512, exclude=True)
 
 
 class ShockResponse(BaseModel):

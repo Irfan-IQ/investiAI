@@ -11,7 +11,7 @@ from app.repositories.base import ResearchRepository
 from app.config import Settings, get_settings
 from app.repositories.memory import InMemoryResearchRepository
 from app.services.agents.debate import DebateService
-from app.services.agents.llm import build_llm_client
+from app.services.agents.llm import LLMClient, build_llm_client
 from app.services.evidence.verification import VerificationService
 from app.services.forecasting.engine import ForecastService
 from app.services.ingestion.market_data import MarketDataService
@@ -53,12 +53,17 @@ def get_pipeline(
     repository: Annotated[ResearchRepository, Depends(get_repository)] = None,
 ) -> ResearchPipeline:
     settings = settings or get_settings()
+    return make_pipeline(settings, repository or get_repository(), build_llm_client(settings))
+
+
+def make_pipeline(settings: Settings, repository: ResearchRepository, llm: LLMClient | None) -> ResearchPipeline:
+    """Build an isolated pipeline so a request credential never changes global state."""
     return ResearchPipeline(
         settings=settings,
-        repository=repository or get_repository(),
+        repository=repository,
         market=MarketDataService(settings),
         news=NewsService(settings),
         verifier=VerificationService(settings),
-        debate=DebateService(settings, build_llm_client(settings)),
+        debate=DebateService(settings, llm),
         forecaster=ForecastService(settings),
     )

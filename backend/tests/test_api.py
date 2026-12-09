@@ -46,6 +46,38 @@ class TestMeta:
 
 
 class TestResearchRoutes:
+    def test_request_gemini_key_selects_isolated_pipeline_without_persisting_key(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, settings: Settings,
+        repository: InMemoryResearchRepository,
+    ) -> None:
+        from app.api import research
+        from app.services.agents.llm import GeminiClient
+
+        selected = []
+
+        def fake_make_pipeline(received_settings, received_repository, llm):
+            assert received_settings is settings
+            assert received_repository is repository
+            assert isinstance(llm, GeminiClient)
+            selected.append(llm.name)
+            return build_pipeline(settings, repository)
+
+        monkeypatch.setattr(research, "make_pipeline", fake_make_pipeline)
+        created = client.post(
+            "/api/research/runs",
+            json={"ticker": "TCS.NS", "gemini_api_key": "temporary-test-key"},
+        )
+        assert created.status_code == 200
+        run = created.json()
+        shocked = client.post(
+            f"/api/research/runs/{run['id']}/shock",
+            json={"text": "Unverified report", "gemini_api_key": "temporary-test-key"},
+        )
+        assert shocked.status_code == 200
+        assert selected == ["gemini:gemini-2.5-flash", "gemini:gemini-2.5-flash"]
+        assert "temporary-test-key" not in created.text + shocked.text
+        assert "temporary-test-key" not in repository.get_run(run["id"]).model_dump_json()
+
     def test_create_and_fetch_a_run(self, client: TestClient) -> None:
         created = client.post("/api/research/runs", json={"ticker": "TCS.NS"})
         assert created.status_code == 200

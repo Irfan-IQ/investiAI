@@ -22,7 +22,7 @@ const TABS: TabItem<Tab>[] = [
  * The banner states what is actually live. Agent mode is called out because fixture
  * output must never read as a model result.
  */
-function HealthBanner({ health }: { health: HealthResponse }) {
+function HealthBanner({ health, geminiKeyPresent }: { health: HealthResponse; geminiKeyPresent: boolean }) {
   const fixture = health.agents.mode === "fixture";
   return (
     <div className={`health ${fixture ? "health--fixture" : ""}`}>
@@ -35,7 +35,9 @@ function HealthBanner({ health }: { health: HealthResponse }) {
       </span>
       <span>
         <strong>Agents:</strong>{" "}
-        {fixture
+        {geminiKeyPresent
+          ? "Gemini key ready for new requests; see each run for actual model mode"
+          : fixture
           ? "fixture mode · no LLM credential, analyst text is not model output"
           : `live · ${health.agents.model}`}
       </span>
@@ -51,6 +53,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [companies, setCompanies] = useState<CompanyInfo[]>([]);
   const [selected, setSelected] = useState("");
+  const [geminiApiKey, setGeminiApiKey] = useState("");
   const [bootError, setBootError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
 
@@ -90,7 +93,7 @@ export default function App() {
     setRunError(null);
     setAnnouncement(`Research started for ${selected}.`);
     try {
-      const created = await api.createRun(selected);
+      const created = await api.createRun(selected, geminiApiKey.trim());
       setRun(created);
       setRuns((current) => [created, ...current.filter((r) => r.ticker !== created.ticker)]);
       setAnnouncement(
@@ -106,7 +109,7 @@ export default function App() {
     } finally {
       setRunning(false);
     }
-  }, [selected]);
+  }, [selected, geminiApiKey]);
 
   const handleRunUpdated = useCallback((updated: ResearchRun) => {
     setRun(updated);
@@ -141,10 +144,25 @@ export default function App() {
 
       {booting ? <Spinner label="Connecting to the research API…" /> : null}
       {bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}
-      {health ? <HealthBanner health={health} /> : null}
+      {health ? <HealthBanner health={health} geminiKeyPresent={Boolean(geminiApiKey.trim())} /> : null}
 
       {!booting && !bootError ? (
         <>
+          <div className="controls">
+            <label htmlFor="gemini-api-key">Gemini API key (optional)</label>
+            <input
+              id="gemini-api-key"
+              type="password"
+              autoComplete="off"
+              value={geminiApiKey}
+              onChange={(event) => setGeminiApiKey(event.target.value)}
+              placeholder="Paste a Gemini API key"
+            />
+            <p className="muted small">
+              Used for new research and shock reruns in this tab. Cleared on reload;
+              sent to the backend for model calls, never saved with research results.
+            </p>
+          </div>
           <Tabs
             items={TABS}
             active={tab}
@@ -176,7 +194,7 @@ export default function App() {
               <PaperPortfolio runs={runs} />
             </TabPanel>
             <TabPanel id="shock" idPrefix="desk" active={tab === "shock"}>
-              <ShockLab run={run} onRunUpdated={handleRunUpdated} />
+              <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()} />
             </TabPanel>
           </main>
         </>

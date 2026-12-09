@@ -129,6 +129,12 @@ language models and are never presented as such:
   from the market observation rather than inventing one.
 
 Set `ANTHROPIC_API_KEY` in `backend/.env` to switch the same pipeline to live model calls.
+Gemini is also available: set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` in
+`backend/.env`, or enter a Gemini key in the frontend for the current tab. A key entered
+in the frontend is sent only with new research and Market Shock rerun requests. It is
+held in React memory, cleared on reload, and excluded from saved runs and API
+responses. Use HTTPS when hosting the frontend and API remotely. The run's report
+`mode` and `model_name` show whether model output or labelled fixtures were used.
 Everything else — verification, citation validation, forecasting, portfolio, shock
 handling — is live in both modes.
 
@@ -165,10 +171,10 @@ frontend/src/
 | --- | --- | --- |
 | GET | `/api/health` | What is live: data providers, agent mode, storage durability |
 | GET | `/api/companies` | Configured company universe |
-| POST | `/api/research/runs` | Start a research run (`{ticker}`) |
+| POST | `/api/research/runs` | Start a research run (`{ticker, gemini_api_key?}`) |
 | GET | `/api/research/runs` | Recent runs |
 | GET | `/api/research/runs/{id}` | One run |
-| POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?}`) |
+| POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?, gemini_api_key?}`) |
 | POST | `/api/portfolio` | Build a paper portfolio (`{run_ids, virtual_capital?, constraints?}`) |
 | POST | `/api/portfolio/stress` | Re-stress a portfolio |
 | GET | `/api/portfolio/{id}` | One portfolio |

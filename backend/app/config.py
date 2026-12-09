@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-5-5"
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = 60.0
     llm_max_output_tokens: int = 2000
 
@@ -112,6 +114,8 @@ class Settings(BaseSettings):
             return bool(self.anthropic_api_key)
         if self.llm_provider == "openai":
             return bool(self.openai_api_key)
+        if self.llm_provider == "gemini":
+            return bool(self.gemini_api_key)
         return False
 
     @property

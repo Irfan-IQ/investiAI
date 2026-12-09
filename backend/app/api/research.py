@@ -7,16 +7,22 @@ from asyncio import to_thread
 from app.repositories.base import ResearchRepository
 from app.services.research.pipeline import ResearchPipeline
 
-from app.api.deps import get_pipeline, get_repository
+from app.api.deps import get_pipeline, get_repository, make_pipeline
 from app.config import Settings, get_settings
 from app.schemas.research import CreateRunRequest, FeedItem, ResearchRun, ShockRequest, ShockResponse
 from app.services.research.pipeline import UnknownCompanyError
+from app.services.agents.llm import GeminiClient
 
 router = APIRouter()
 
 
 @router.post("/research/runs", response_model=ResearchRun)
-async def create_run(payload: CreateRunRequest, pipeline: ResearchPipeline = Depends(get_pipeline)) -> ResearchRun:
+async def create_run(payload: CreateRunRequest,
+                     pipeline: ResearchPipeline = Depends(get_pipeline),
+                     repository: ResearchRepository = Depends(get_repository),
+                     settings: Settings = Depends(get_settings)) -> ResearchRun:
+    if payload.gemini_api_key:
+        pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
     try:
         return await pipeline.run(payload.ticker)
     except UnknownCompanyError as exc:
@@ -72,5 +78,7 @@ async def inject_shock(run_id: str, payload: ShockRequest,
         source_url=payload.source_url,
         event_type=payload.event_type,
     )
+    if payload.gemini_api_key:
+        pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
     run, diff = await pipeline.rerun_with_feed_item(previous, item)
     return ShockResponse(run=run, diff=diff, previous_run=previous, item=item)

@@ -40,6 +40,7 @@ const PRESETS = [
 interface Props {
   run: ResearchRun | null;
   onRunUpdated: (run: ResearchRun) => void;
+  geminiApiKey?: string;
 }
 
 function DiffPanel({ diff, run }: { diff: RunDiff; run: ResearchRun }) {
@@ -88,7 +89,7 @@ function DiffPanel({ diff, run }: { diff: RunDiff; run: ResearchRun }) {
   );
 }
 
-export function ShockLab({ run, onRunUpdated }: Props) {
+export function ShockLab({ run, onRunUpdated, geminiApiKey }: Props) {
   const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [eventType, setEventType] = useState("");
@@ -112,7 +113,7 @@ export function ShockLab({ run, onRunUpdated }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const response = await api.injectShock(run.id, text, sourceUrl, eventType);
+      const response = await api.injectShock(run.id, text, sourceUrl, eventType, geminiApiKey);
       setDiff(response.diff);
       setResultRun(response.run);
       setSubmittedItemId(response.item.id);

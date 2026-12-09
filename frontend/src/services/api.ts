@@ -64,23 +64,24 @@ export const api = {
 
   companies: () => request<CompanyInfo[]>("/api/companies"),
 
-  createRun: (ticker: string) =>
+  createRun: (ticker: string, geminiApiKey?: string) =>
     request<ResearchRun>("/api/research/runs", {
       method: "POST",
-      body: JSON.stringify({ ticker }),
+      body: JSON.stringify({ ticker, ...(geminiApiKey ? { gemini_api_key: geminiApiKey } : {}) }),
     }),
 
   listRuns: () => request<ResearchRun[]>("/api/research/runs"),
 
   getRun: (runId: string) => request<ResearchRun>(`/api/research/runs/${runId}`),
 
-  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string) =>
+  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string, geminiApiKey?: string) =>
     request<ShockResponse>(`/api/research/runs/${runId}/shock`, {
       method: "POST",
       body: JSON.stringify({
         text,
         source_url: sourceUrl?.trim() ? sourceUrl.trim() : null,
         event_type: eventType?.trim() ? eventType.trim() : null,
+        ...(geminiApiKey ? { gemini_api_key: geminiApiKey } : {}),
       }),
     }),
 

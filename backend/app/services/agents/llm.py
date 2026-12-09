@@ -140,6 +140,44 @@ class OpenAIClient(LLMClient):
         return _extract_json(choices[0].get("message", {}).get("content") or "")
 
 
+class GeminiClient(LLMClient):
+    """Gemini generateContent adapter; credentials stay in the request header."""
+
+    def __init__(self, settings: Settings, api_key: str | None = None) -> None:
+        key = api_key or (settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None)
+        if not key:
+            raise LLMError("GEMINI_API_KEY is not configured")
+        self._key = key
+        self._model = settings.gemini_model
+        self._timeout = settings.llm_timeout_seconds
+        self._max_tokens = min(settings.llm_max_output_tokens, 4096)
+        self.name = f"gemini:{self._model}"
+
+    async def complete_json(self, system: str, user: str) -> dict[str, Any]:
+        if len(system) + len(user) > MAX_PROMPT_CHARS:
+            raise LLMError("model prompt exceeded size limit")
+        payload = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": self._max_tokens,
+            },
+        }
+        body = await _post_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent",
+            payload=payload,
+            headers={"x-goog-api-key": self._key, "content-type": "application/json"},
+            timeout=self._timeout,
+        )
+        try:
+            parts = body["candidates"][0]["content"]["parts"]
+            answer = "\n".join(part["text"] for part in parts if isinstance(part.get("text"), str))
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError("Gemini returned no usable candidate") from exc
+        return _extract_json(answer)
+
+
 def build_llm_client(settings: Settings) -> LLMClient | None:
     """Return a client, or None when no credential is configured."""
     if not settings.llm_configured:
@@ -148,4 +186,6 @@ def build_llm_client(settings: Settings) -> LLMClient | None:
         return AnthropicClient(settings)
     if settings.llm_provider == "openai":
         return OpenAIClient(settings)
+    if settings.llm_provider == "gemini":
+        return GeminiClient(settings)
     return None
