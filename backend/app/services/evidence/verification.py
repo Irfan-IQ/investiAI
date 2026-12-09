@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from app.config import Settings, TRUSTED_NEWS_DOMAINS
 from app.schemas.common import (
@@ -50,6 +51,17 @@ def _is_trusted_domain(domain: str | None) -> bool:
     if not domain:
         return False
     return any(domain == d or domain.endswith(f".{d}") for d in TRUSTED_NEWS_DOMAINS)
+
+
+def _has_source_provenance(document: RawDocument) -> bool:
+    """RSS source attribution is distinct from a directly fetched filing."""
+    if not document.url or not document.publisher_domain:
+        return False
+    host = (urlparse(document.url).hostname or "").lower()
+    publisher = document.publisher_domain.lower().removeprefix("www.")
+    if document.provider == "google_news_rss":
+        return host in {"news.google.com", "google.com"}
+    return host == publisher or host.endswith("." + publisher)
 
 
 def _fingerprint(document: RawDocument) -> str:
@@ -85,7 +97,9 @@ def _corroborating_domains(documents: list[RawDocument]) -> dict[str, set[str]]:
     """
     trusted_by_fingerprint: dict[str, set[str]] = {}
     for doc in documents:
-        if _is_trusted_domain(doc.publisher_domain):
+        if (_is_trusted_domain(doc.publisher_domain) and _has_source_provenance(doc)
+                and not detect_injection(f"{doc.title}\n{doc.text}")
+                and not detect_hype(f"{doc.title}\n{doc.text}")):
             fp = _fingerprint(doc)
             trusted_by_fingerprint.setdefault(fp, set()).add(doc.publisher_domain or "")
 
@@ -209,7 +223,7 @@ class VerificationService:
                 continue
             seen_fingerprints.add(fingerprint)
 
-            trusted = _is_trusted_domain(doc.publisher_domain)
+            trusted = _is_trusted_domain(doc.publisher_domain) and _has_source_provenance(doc)
             reasons: list[str] = []
             if trusted:
                 reasons.append(f"trusted_publisher:{doc.publisher_domain}")

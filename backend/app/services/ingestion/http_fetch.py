@@ -61,6 +61,8 @@ def assert_safe_url(url: str) -> str:
 
 def fetch_text(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str]:
     """Fetch a URL safely. Returns (final_url, text). Raises UnsafeUrlError/httpx errors."""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
     assert_safe_url(url)
     with httpx.Client(
         timeout=timeout,
@@ -69,14 +71,26 @@ def fetch_text(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str]:
     ) as client:
         current = url
         for _ in range(3):
-            response = client.get(current)
-            if response.status_code in (301, 302, 303, 307, 308):
-                location = response.headers.get("location")
-                if not location:
-                    raise UnsafeUrlError("redirect without a location header")
-                current = assert_safe_url(httpx.URL(current).join(location).human_repr())
-                continue
-            response.raise_for_status()
-            body = response.content[:max_bytes]
-            return current, body.decode(response.encoding or "utf-8", errors="replace")
+            with client.stream("GET", current) as response:
+                if response.status_code in (301, 302, 303, 307, 308):
+                    location = response.headers.get("location")
+                    if not location:
+                        raise UnsafeUrlError("redirect without a location header")
+                    current = assert_safe_url(str(response.url.join(location)))
+                    continue
+                response.raise_for_status()
+                declared = response.headers.get("content-length")
+                if declared:
+                    try:
+                        declared_size = int(declared)
+                    except ValueError as exc:
+                        raise UnsafeUrlError("invalid response length") from exc
+                    if declared_size > max_bytes:
+                        raise UnsafeUrlError("response exceeds size limit")
+                chunks = bytearray()
+                for chunk in response.iter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > max_bytes:
+                        raise UnsafeUrlError("response exceeds size limit")
+                return current, chunks.decode(response.encoding or "utf-8", errors="replace")
     raise UnsafeUrlError("too many redirects")

@@ -53,13 +53,15 @@ def _fetch_history(ticker: str, lookback_trading_days: int) -> PriceHistory:
         raise ProviderError(f"yfinance returned no rows for {ticker}")
 
     close = frame["Close"].dropna().astype(float).sort_index()
+    close = close.loc[np.isfinite(close) & (close > 0)]
+    close = close[~close.index.duplicated(keep="last")]
     volume = (
         frame["Volume"].reindex(close.index).fillna(0.0).astype(float)
         if "Volume" in frame
         else pd.Series(0.0, index=close.index)
     )
     if close.empty:
-        raise ProviderError(f"yfinance returned no closing prices for {ticker}")
+        raise ProviderError(f"yfinance returned no valid positive closing prices for {ticker}")
     return PriceHistory(ticker=ticker, close=close, volume=volume)
 
 

@@ -76,6 +76,8 @@ class NewsService:
                 headers={"User-Agent": "PromptWavesResearchDesk/0.1"},
             )
             response.raise_for_status()
+            if len(response.content) > self._settings.http_max_response_bytes:
+                raise NewsProviderError("Google News RSS response exceeds size limit")
             root = ET.fromstring(response.content)
         except (httpx.HTTPError, ET.ParseError) as exc:
             raise NewsProviderError(f"Google News RSS failed: {exc}") from exc
