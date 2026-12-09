@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { CompanyInfo, HealthResponse, ResearchRun } from "./types/contracts";
 import { ApiError, api } from "./services/api";
 import { Disclosure, ErrorBox, Spinner } from "./components/common";
+import { TabPanel, Tabs } from "./components/Tabs";
+import type { TabItem } from "./components/Tabs";
 import { ResearchDashboard } from "./pages/ResearchDashboard";
 import { AgentDebate } from "./pages/AgentDebate";
 import { PaperPortfolio } from "./pages/PaperPortfolio";
@@ -9,13 +11,17 @@ import { ShockLab } from "./pages/ShockLab";
 
 type Tab = "research" | "debate" | "portfolio" | "shock";
 
-const TABS: { id: Tab; label: string }[] = [
+const TABS: TabItem<Tab>[] = [
   { id: "research", label: "Research Dashboard" },
   { id: "debate", label: "Agent Debate & Evidence" },
   { id: "portfolio", label: "Paper Portfolio" },
   { id: "shock", label: "Market Shock Lab" },
 ];
 
+/**
+ * The banner states what is actually live. Agent mode is called out because fixture
+ * output must never read as a model result.
+ */
 function HealthBanner({ health }: { health: HealthResponse }) {
   const fixture = health.agents.mode === "fixture";
   return (
@@ -29,7 +35,9 @@ function HealthBanner({ health }: { health: HealthResponse }) {
       </span>
       <span>
         <strong>Agents:</strong>{" "}
-        {fixture ? "fixture mode (no LLM credential)" : `live · ${health.agents.model}`}
+        {fixture
+          ? "fixture mode · no LLM credential, analyst text is not model output"
+          : `live · ${health.agents.model}`}
       </span>
       <span>
         <strong>Storage:</strong> {health.storage.backend}
@@ -50,6 +58,7 @@ export default function App() {
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
 
   const boot = useCallback(async () => {
     setBooting(true);
@@ -79,14 +88,21 @@ export default function App() {
     if (!selected) return;
     setRunning(true);
     setRunError(null);
+    setAnnouncement(`Research started for ${selected}.`);
     try {
       const created = await api.createRun(selected);
       setRun(created);
       setRuns((current) => [created, ...current.filter((r) => r.ticker !== created.ticker)]);
-    } catch (caught) {
-      setRunError(
-        caught instanceof ApiError ? caught.message : "The research run failed to start.",
+      setAnnouncement(
+        `Research complete for ${created.company_name ?? created.ticker}. ` +
+          `${created.evidence.length} verified sources, ` +
+          `${created.quarantined_items.length} quarantined.`,
       );
+    } catch (caught) {
+      const message =
+        caught instanceof ApiError ? caught.message : "The research run failed to start.";
+      setRunError(message);
+      setAnnouncement(`Research failed. ${message}`);
     } finally {
       setRunning(false);
     }
@@ -102,6 +118,10 @@ export default function App() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+
       <header className="app__header">
         <div>
           <h1>Indian Equity Research Desk</h1>
@@ -114,33 +134,32 @@ export default function App() {
 
       <Disclosure />
 
+      {/* Status changes are announced for users who are not watching the spinner. */}
+      <p className="sr-only" role="status">
+        {announcement}
+      </p>
+
       {booting ? <Spinner label="Connecting to the research API…" /> : null}
       {bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}
       {health ? <HealthBanner health={health} /> : null}
 
       {!booting && !bootError ? (
         <>
-          <nav className="tabs" aria-label="Views">
-            {TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`tab ${tab === item.id ? "tab--active" : ""}`}
-                aria-current={tab === item.id}
-                onClick={() => setTab(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
+          <Tabs
+            items={TABS}
+            active={tab}
+            onChange={setTab}
+            label="Research desk views"
+            idPrefix="desk"
+          />
 
           {runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
           {running ? (
             <Spinner label="Fetching market data and news, verifying sources, running the debate…" />
           ) : null}
 
-          <main>
-            {tab === "research" ? (
+          <main id="main-content" aria-busy={running}>
+            <TabPanel id="research" idPrefix="desk" active={tab === "research"}>
               <ResearchDashboard
                 companies={companies}
                 selected={selected}
@@ -149,12 +168,16 @@ export default function App() {
                 running={running}
                 run={run}
               />
-            ) : null}
-            {tab === "debate" ? <AgentDebate run={run} /> : null}
-            {tab === "portfolio" ? <PaperPortfolio runs={runs} /> : null}
-            {tab === "shock" ? (
+            </TabPanel>
+            <TabPanel id="debate" idPrefix="desk" active={tab === "debate"}>
+              <AgentDebate run={run} />
+            </TabPanel>
+            <TabPanel id="portfolio" idPrefix="desk" active={tab === "portfolio"}>
+              <PaperPortfolio runs={runs} />
+            </TabPanel>
+            <TabPanel id="shock" idPrefix="desk" active={tab === "shock"}>
               <ShockLab run={run} onRunUpdated={handleRunUpdated} />
-            ) : null}
+            </TabPanel>
           </main>
         </>
       ) : null}

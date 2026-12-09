@@ -176,6 +176,54 @@ frontend/src/
 
 Errors are uniform: `{"error": {"code", "message", "detail"}, "at": "…"}`.
 
+### Frontend integration assumptions
+
+These are the things the UI takes for granted about the backend. If a change breaks one,
+the UI breaks with it, so they are worth keeping in view.
+
+**Contracts**
+
+- `frontend/src/types/contracts.ts` is a hand-maintained mirror of the Pydantic schemas.
+  There is no codegen, so a field added in `backend/app/schemas/` must be added here too.
+  TypeScript will not catch a drift where the backend *stops* sending a field.
+- Every list the UI maps over (`evidence`, `quarantined_items`, `agent_reports`,
+  `rebuttals`, `warnings`, `holdings`, `stress_results`, `violations`, `notes`) is assumed
+  present and never `null`. The backend returns `[]` for empty.
+- Nullable by contract, and handled as such in the UI: `forecast.probability`,
+  `forecast.diagnostics`, `risk_metrics.observed_drawdown`, `evidence.published_at`,
+  `company_name`, `source_url`. Everything else is assumed non-null.
+
+**Request and response shape**
+
+- `POST /api/research/runs` is **synchronous**: the UI holds one request open for the whole
+  pipeline (roughly 3–8 seconds live) and renders stage results only when the run returns.
+  The 202-plus-polling path in `AGENTS.md` is not implemented, so progress is reported
+  *after the fact* from `run.stages`, not streamed. A view that needs live stage-by-stage
+  progress would need a polling or SSE endpoint added first.
+- Only one run is held per ticker in UI state. Re-running the same ticker replaces it.
+- The shock endpoint returns the full new run plus `item`, the feed item just submitted.
+  The UI filters quarantine on `origin === "feeditem::<item.id>"` to show how *this*
+  submission was handled, because reruns carry earlier injected items forward.
+- Portfolio construction is a fresh `POST /api/portfolio` each time; nothing is cached
+  client-side, and `min_probability` is sent as a fraction (the input collects a percent).
+
+**Environment**
+
+- Base URL comes from `VITE_API_BASE_URL`, defaulting to `http://127.0.0.1:8000`.
+  `frontend/.env.local` overrides it (this checkout uses `:8010`).
+- The backend allows any `localhost`/`127.0.0.1` port by CORS regex, because Vite moves
+  port when one is busy. Credentials are not sent, so this exposes local reads only.
+- No authentication, no tokens, no cookies. Adding auth would change every call site.
+
+**Honesty rules the UI enforces**
+
+- `GET /api/health` is fetched once at boot and its `agents.mode` drives the banner.
+  If the backend is in fixture mode the UI says so in the header, on every run card, and
+  on any evidence item whose `provenance.mode` is `fixture`. Fixture output is never
+  rendered without that label.
+- The UI never computes a probability, weight or risk number itself. Every figure shown
+  is rendered straight from the response; formatting is the only client-side arithmetic.
+
 ---
 
 ## Key design decisions

@@ -6,6 +6,7 @@ import {
   EmptyState,
   ErrorBox,
   Spinner,
+  TableWrap,
   formatCurrency,
   formatPercent,
   formatTimestamp,
@@ -220,41 +221,47 @@ export function PaperPortfolio({ runs }: Props) {
 
           <Card title="Holdings">
             {portfolio.holdings.length ? (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Ticker</th>
-                    <th>Sector</th>
-                    <th>Weight</th>
-                    <th>Value</th>
-                    <th>Shares</th>
-                    <th>Ref price</th>
-                    <th>Probability</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {portfolio.holdings.map((holding) => (
-                    <tr key={holding.ticker}>
-                      <td>{holding.ticker}</td>
-                      <td>{holding.sector}</td>
-                      <td>{formatPercent(holding.weight, 2)}</td>
-                      <td>{formatCurrency(holding.value)}</td>
-                      <td>{holding.shares}</td>
-                      <td>{formatCurrency(holding.reference_price)}</td>
-                      <td>{formatPercent(holding.probability, 1)}</td>
+              <TableWrap label="Portfolio holdings, scrollable">
+                <table className="table">
+                  <caption className="sr-only">
+                    Paper portfolio holdings with weight, value, share count, reference
+                    price and modelled probability.
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Ticker</th>
+                      <th scope="col">Sector</th>
+                      <th scope="col">Weight</th>
+                      <th scope="col">Value</th>
+                      <th scope="col">Shares</th>
+                      <th scope="col">Ref price</th>
+                      <th scope="col">Probability</th>
                     </tr>
-                  ))}
-                  <tr>
-                    <td>Cash</td>
-                    <td>—</td>
-                    <td>{formatPercent(portfolio.risk_metrics.cash_weight, 2)}</td>
-                    <td>{formatCurrency(portfolio.cash)}</td>
-                    <td>—</td>
-                    <td>—</td>
-                    <td>—</td>
-                  </tr>
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {portfolio.holdings.map((holding) => (
+                      <tr key={holding.ticker}>
+                        <th scope="row">{holding.ticker}</th>
+                        <td>{holding.sector}</td>
+                        <td>{formatPercent(holding.weight, 2)}</td>
+                        <td>{formatCurrency(holding.value)}</td>
+                        <td>{holding.shares}</td>
+                        <td>{formatCurrency(holding.reference_price)}</td>
+                        <td>{formatPercent(holding.probability, 1)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <th scope="row">Cash</th>
+                      <td>—</td>
+                      <td>{formatPercent(portfolio.risk_metrics.cash_weight, 2)}</td>
+                      <td>{formatCurrency(portfolio.cash)}</td>
+                      <td>—</td>
+                      <td>—</td>
+                      <td>—</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </TableWrap>
             ) : (
               <p>
                 No holding met the inclusion rule, so the portfolio is fully in cash. That
@@ -275,24 +282,30 @@ export function PaperPortfolio({ runs }: Props) {
               </button>
             }
           >
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Scenario</th>
-                  <th>Hypothetical loss</th>
-                  <th>% of capital</th>
-                </tr>
-              </thead>
-              <tbody>
-                {portfolio.stress_results.map((result) => (
-                  <tr key={result.label}>
-                    <td>{result.label}</td>
-                    <td>{formatCurrency(result.hypothetical_loss_value)}</td>
-                    <td>{formatPercent(result.hypothetical_loss_pct, 2)}</td>
+            <TableWrap label="Stress test results, scrollable">
+              <table className="table">
+                <caption className="sr-only">
+                  Hypothetical loss under each stress scenario, in rupees and as a share
+                  of capital.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Scenario</th>
+                    <th scope="col">Hypothetical loss</th>
+                    <th scope="col">% of capital</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {portfolio.stress_results.map((result) => (
+                    <tr key={result.label}>
+                      <th scope="row">{result.label}</th>
+                      <td>{formatCurrency(result.hypothetical_loss_value)}</td>
+                      <td>{formatPercent(result.hypothetical_loss_pct, 2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
             <p className="muted small">
               Hypothetical scenario losses on current weights. These are not observed
               drawdowns and not a prediction.
