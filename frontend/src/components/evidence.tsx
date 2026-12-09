@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Claim, Evidence, QuarantinedItem } from "../types/contracts";
 import { ValidationBadge, VerificationBadge, formatTimestamp } from "./common";
 
@@ -48,6 +48,15 @@ export function EvidenceDetail({ evidence }: { evidence: Evidence }) {
           <dt>Type</dt>
           <dd>{evidence.source_type.replace(/_/g, " ")}</dd>
         </div>
+        <div>
+          <dt>Retrieved by</dt>
+          <dd>
+            {provenance.provider}
+            {provenance.mode === "fixture" ? (
+              <> · <strong>fixture, not a live fetch</strong></>
+            ) : null}
+          </dd>
+        </div>
       </dl>
       <blockquote className="evidence__passage">{evidence.passage}</blockquote>
       <div className="evidence__foot">
@@ -77,6 +86,7 @@ function CitationChip({
   evidenceById: Map<string, Evidence>;
 }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const evidence = evidenceById.get(evidenceId);
 
   if (!evidence) {
@@ -88,11 +98,19 @@ function CitationChip({
         type="button"
         className="chip"
         aria-expanded={open}
+        aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
       >
+        <span className="sr-only">
+          {open ? "Hide source" : "Show source"} for citation{" "}
+        </span>
         {open ? "hide" : "cite"} {evidenceId}
       </button>
-      {open ? <EvidenceDetail evidence={evidence} /> : null}
+      {open ? (
+        <div id={panelId}>
+          <EvidenceDetail evidence={evidence} />
+        </div>
+      ) : null}
     </>
   );
 }

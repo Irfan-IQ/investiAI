@@ -17,6 +17,66 @@ interface Props {
   run: ResearchRun | null;
 }
 
+/**
+ * Says in plain words what the number is and what it is not. A probability with no
+ * explanation of its method invites the reader to over-trust it.
+ */
+function ForecastExplanation({ run }: { run: ResearchRun }) {
+  const forecast = run.forecast;
+  if (!forecast?.available || forecast.probability === null) return null;
+
+  const isBaseRate = forecast.method.startsWith("empirical_base_rate");
+  const diagnostics = forecast.diagnostics;
+  const percent = formatPercent(forecast.probability, 1);
+  const name = run.company_name ?? run.ticker;
+
+  return (
+    <div className="explain">
+      <h3>What this number means</h3>
+      {isBaseRate ? (
+        <p>
+          Over the last {diagnostics?.sample_size ?? "many"} overlapping{" "}
+          {forecast.horizon_trading_days}-session windows, {name} finished ahead of the{" "}
+          {forecast.benchmark} in {diagnostics?.positive_cases ?? "some"} of them. That
+          historical frequency, <strong>{percent}</strong>, is what is shown. It is a{" "}
+          <strong>base rate</strong>: the same figure regardless of today's conditions.
+        </p>
+      ) : (
+        <p>
+          A logistic model reading recent relative returns and volatility puts the chance
+          that {name} beats the {forecast.benchmark} over the next{" "}
+          {forecast.horizon_trading_days} trading sessions at <strong>{percent}</strong>.
+          It is used here only because it beat the plain historical base rate on data it
+          was never trained on.
+        </p>
+      )}
+      <p>
+        {forecast.calibration_status === "backtested" ? (
+          <>
+            It was scored on a held-out period that comes strictly after its training
+            data, with a {diagnostics?.purge_trading_days}-session gap between the two so
+            the model cannot see its own answer. Brier score{" "}
+            {diagnostics?.brier_score} against {diagnostics?.baseline_brier_score} for the
+            base rate, where lower is better.
+          </>
+        ) : (
+          <>
+            It is marked <strong>unvalidated</strong>: a constant base rate makes the same
+            call every day, so there is nothing to score it against. A conditional model
+            was fitted and tested, and it did not beat this base rate out of sample, so it
+            was not used.
+          </>
+        )}
+      </p>
+      <p className="muted">
+        News and filings do not move this number. Only price history against the benchmark
+        does. A verified event is reported separately as a labelled scenario, and never
+        rewrites the figure above.
+      </p>
+    </div>
+  );
+}
+
 function ForecastPanel({ run }: { run: ResearchRun }) {
   const forecast = run.forecast;
   if (!forecast) {
@@ -57,6 +117,7 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
       <p className="muted">
         <strong>Method:</strong> {forecast.method}
       </p>
+      <ForecastExplanation run={run} />
       {diagnostics ? (
         <dl className="evidence__meta">
           <div>
@@ -160,7 +221,8 @@ export function ResearchDashboard({
       ) : (
         <>
           <Card
-            title={`${run.company_name ?? run.ticker} · run ${run.id}`}
+            title={run.company_name ?? run.ticker}
+            subtitle={`${run.ticker} · run ${run.id}`}
             action={<ModeBadge mode={run.mode} />}
           >
             <div className="pipeline">

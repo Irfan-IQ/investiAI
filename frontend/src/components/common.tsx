@@ -1,9 +1,10 @@
+import { useId } from "react";
 import type { ReactNode } from "react";
 import type { Mode, ValidationStatus, VerificationStatus } from "../types/contracts";
 
 export function Spinner({ label }: { label: string }) {
   return (
-    <div className="state" role="status" aria-live="polite">
+    <div className="state" role="status">
       <span className="spinner" aria-hidden="true" />
       <span>{label}</span>
     </div>
@@ -33,10 +34,14 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
+/**
+ * Fixture output must never be mistaken for a live model result, so the badge spells it
+ * out rather than relying on colour alone.
+ */
 export function ModeBadge({ mode }: { mode: Mode }) {
   return (
     <span className={`badge badge--${mode}`}>
-      {mode === "fixture" ? "Fixture (not model output)" : "Live model"}
+      {mode === "fixture" ? "Fixture · not model output" : "Live model"}
     </span>
   );
 }
@@ -49,7 +54,12 @@ const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
 };
 
 export function VerificationBadge({ status }: { status: VerificationStatus }) {
-  return <span className={`badge badge--${status}`}>{VERIFICATION_LABELS[status]}</span>;
+  return (
+    <span className={`badge badge--${status}`}>
+      <span className="sr-only">Verification status: </span>
+      {VERIFICATION_LABELS[status]}
+    </span>
+  );
 }
 
 const VALIDATION_LABELS: Record<ValidationStatus, string> = {
@@ -61,26 +71,48 @@ const VALIDATION_LABELS: Record<ValidationStatus, string> = {
 
 export function ValidationBadge({ status }: { status: ValidationStatus }) {
   const tone = status === "supported" ? "verified" : "unverified";
-  return <span className={`badge badge--${tone}`}>{VALIDATION_LABELS[status]}</span>;
+  return (
+    <span className={`badge badge--${tone}`}>
+      <span className="sr-only">Claim check: </span>
+      {VALIDATION_LABELS[status]}
+    </span>
+  );
 }
 
+/**
+ * A labelled landmark. The heading names the region so screen-reader users can jump
+ * between sections instead of meeting a row of unnamed "region" landmarks.
+ */
 export function Card({
   title,
+  subtitle,
   action,
   children,
 }: {
   title: string;
+  subtitle?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const headingId = useId();
   return (
-    <section className="card">
-      <header className="card__header">
-        <h2>{title}</h2>
+    <section className="card" aria-labelledby={headingId}>
+      <div className="card__header">
+        <h2 id={headingId}>{title}</h2>
         {action}
-      </header>
+      </div>
+      {subtitle ? <p className="card__subtitle muted small">{subtitle}</p> : null}
       {children}
     </section>
+  );
+}
+
+/** Wide tables scroll horizontally on small screens instead of bursting the layout. */
+export function TableWrap({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
   );
 }
 
