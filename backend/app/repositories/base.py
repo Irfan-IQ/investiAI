@@ -1,5 +1,4 @@
-"""Persistence interface. Implemented in-memory today; a MongoDB implementation drops in
-behind the same protocol without touching services or routes."""
+"""Snapshot storage shared by the research and paper portfolio services."""
 
 from __future__ import annotations
 

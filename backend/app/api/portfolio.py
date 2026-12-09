@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from asyncio import to_thread
+from app.repositories.base import ResearchRepository
+from app.services.research.pipeline import ResearchPipeline
+from app.services.portfolio.engine import PortfolioService
+from fastapi import Depends, APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_pipeline, get_portfolio_service, get_repository
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.schemas.portfolio import Portfolio, PortfolioConstraints, StressShock
 from app.services.portfolio.allocation import Candidate
 
@@ -25,14 +29,16 @@ class StressRequest(BaseModel):
 
 
 @router.post("", response_model=Portfolio)
-async def build_portfolio(payload: BuildPortfolioRequest) -> Portfolio:
-    repository = get_repository()
-    settings = get_settings()
+async def build_portfolio(payload: BuildPortfolioRequest,
+                          repository: ResearchRepository = Depends(get_repository),
+                          pipeline: ResearchPipeline = Depends(get_pipeline),
+                          settings: Settings = Depends(get_settings),
+                          service: PortfolioService = Depends(get_portfolio_service)) -> Portfolio:
 
     candidates: list[Candidate] = []
     missing: list[str] = []
     for run_id in payload.run_ids:
-        run = repository.get_run(run_id)
+        run = await to_thread(repository.get_run, run_id)
         if run is None:
             missing.append(run_id)
             continue
@@ -70,19 +76,18 @@ async def build_portfolio(payload: BuildPortfolioRequest) -> Portfolio:
             },
         )
 
-    price_frame = await get_pipeline().price_frame([c.ticker for c in candidates])
-    portfolio = get_portfolio_service().build(
+    price_frame = await pipeline.price_frame([c.ticker for c in candidates])
+    portfolio = await to_thread(service.build,
         candidates,
         virtual_capital=payload.virtual_capital,
         constraints=payload.constraints,
         price_history=price_frame if not price_frame.empty else None,
     )
-    return repository.save_portfolio(portfolio)
+    return await to_thread(repository.save_portfolio, portfolio)
 
 
 @router.post("/stress", response_model=Portfolio)
-def stress_portfolio(payload: StressRequest) -> Portfolio:
-    repository = get_repository()
+def stress_portfolio(payload: StressRequest, repository: ResearchRepository = Depends(get_repository)) -> Portfolio:
     portfolio = repository.get_portfolio(payload.portfolio_id)
     if portfolio is None:
         raise HTTPException(
@@ -106,8 +111,8 @@ def stress_portfolio(payload: StressRequest) -> Portfolio:
 
 
 @router.get("/{portfolio_id}", response_model=Portfolio)
-def get_portfolio(portfolio_id: str) -> Portfolio:
-    portfolio = get_repository().get_portfolio(portfolio_id)
+def get_portfolio(portfolio_id: str, repository: ResearchRepository = Depends(get_repository)) -> Portfolio:
+    portfolio = repository.get_portfolio(portfolio_id)
     if portfolio is None:
         raise HTTPException(
             status_code=404,

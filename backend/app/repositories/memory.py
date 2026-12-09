@@ -27,23 +27,25 @@ class InMemoryResearchRepository:
         with self._lock:
             if run.id not in self._runs:
                 self._order.append(run.id)
-            self._runs[run.id] = run
+            self._runs[run.id] = run.model_copy(deep=True)
             return run
 
     def get_run(self, run_id: str) -> ResearchRun | None:
         with self._lock:
-            return self._runs.get(run_id)
+            run = self._runs.get(run_id)
+            return run.model_copy(deep=True) if run else None
 
     def list_runs(self, limit: int = 50) -> list[ResearchRun]:
         with self._lock:
             ids = list(reversed(self._order))[:limit]
-            return [self._runs[i] for i in ids]
+            return [self._runs[i].model_copy(deep=True) for i in ids]
 
     def save_portfolio(self, portfolio: Portfolio) -> Portfolio:
         with self._lock:
-            self._portfolios[portfolio.id] = portfolio
+            self._portfolios[portfolio.id] = portfolio.model_copy(deep=True)
             return portfolio
 
     def get_portfolio(self, portfolio_id: str) -> Portfolio | None:
         with self._lock:
-            return self._portfolios.get(portfolio_id)
+            portfolio = self._portfolios.get(portfolio_id)
+            return portfolio.model_copy(deep=True) if portfolio else None

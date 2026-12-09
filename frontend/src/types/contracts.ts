@@ -215,6 +215,8 @@ export interface RunDiff {
   previous_probability: number | null;
   new_probability: number | null;
   probability_delta: number | null;
+  previous_volatility_20d_annualised?: number | null;
+  new_volatility_20d_annualised?: number | null;
   probability_changed: boolean;
   explanation: string[];
 }

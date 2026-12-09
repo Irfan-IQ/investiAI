@@ -8,13 +8,15 @@ stage degrades the run to `partial` with a recorded warning; it never fabricates
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
 import pandas as pd
 
 from app.config import Settings
 from app.repositories.base import ResearchRepository
-from app.schemas.common import Mode, RunStatus, SourceType, utc_now
-from app.schemas.evidence import Evidence
+from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
+from app.schemas.common import VerificationStatus
+from app.schemas.evidence import QuarantinedItem
 from app.schemas.research import (
     CompanyInfo,
     FeedItem,
@@ -23,25 +25,25 @@ from app.schemas.research import (
     RunDiff,
     StageStatus,
 )
-from app.services.agents.debate import DebateService
+from app.services.research.interfaces import Debate, Forecasting, MarketData, News, Verifier
 from app.services.evidence.injection import sanitise_for_prompt
-from app.services.evidence.verification import VerificationService
-from app.services.forecasting.engine import ForecastService
 from app.services.forecasting.scenario import build_scenario
 from app.services.ingestion.base import RawDocument
 from app.services.ingestion.http_fetch import UnsafeUrlError, assert_safe_url
-from app.services.ingestion.market_data import MarketDataService, PriceHistory, ProviderError
-from app.services.ingestion.news import NewsProviderError, NewsService
+from app.services.ingestion.market_data import PriceHistory, ProviderError
+from app.services.ingestion.news import NewsProviderError
 
 
 class UnknownCompanyError(ValueError):
     """The ticker is not in the configured universe."""
 
 
-def _stage(name: str, status: str, detail: str | None = None) -> StageStatus:
+def _stage(
+    name: str, status: str, detail: str | None = None, *, started_at: datetime | None = None
+) -> StageStatus:
     now = utc_now()
     return StageStatus(
-        name=name, status=status, detail=detail, started_at=now, finished_at=now
+        name=name, status=status, detail=detail, started_at=started_at, finished_at=now
     )
 
 
@@ -91,11 +93,11 @@ class ResearchPipeline:
         *,
         settings: Settings,
         repository: ResearchRepository,
-        market: MarketDataService,
-        news: NewsService,
-        verifier: VerificationService,
-        debate: DebateService,
-        forecaster: ForecastService,
+        market: MarketData,
+        news: News,
+        verifier: Verifier,
+        debate: Debate,
+        forecaster: Forecasting,
     ) -> None:
         self._settings = settings
         self._repository = repository
@@ -129,37 +131,94 @@ class ResearchPipeline:
             previous_run_id=previous_run_id,
         )
 
+        await self._checkpoint(run)
+        try:
+            await self._execute(run, company)
+        except asyncio.CancelledError:
+            run.status = RunStatus.FAILED
+            run.warnings.append("Research was cancelled.")
+            self._quarantine_pending(run)
+            await self._checkpoint(run)
+            raise
+        except Exception:
+            run.status = RunStatus.FAILED
+            run.stages.append(_stage("research", "failed", "Research stage interrupted."))
+            run.warnings.append("Research stopped before all stages completed.")
+        self._quarantine_pending(run)
+        await self._checkpoint(run)
+        return run
+
+    async def _checkpoint(self, run: ResearchRun) -> None:
+        run.updated_at = utc_now()
+        await asyncio.to_thread(self._repository.save_run, run)
+
+    @staticmethod
+    def _quarantine_pending(run: ResearchRun) -> None:
+        handled = {entry.origin_id for entry in [*run.evidence, *run.quarantined_items]}
+        for item in run.injected_items:
+            origin = f"feeditem::{item.id}"
+            if origin not in handled:
+                run.quarantined_items.append(QuarantinedItem(
+                    ticker=run.ticker, source_type=SourceType.FEED_ITEM,
+                    document_title="Judge-submitted feed item", passage=item.text,
+                    verification_status=VerificationStatus.UNVERIFIED,
+                    origin_id=origin, reasons=["Verification did not complete."],
+                ))
+
+    async def _execute(self, run: ResearchRun, company: CompanyInfo) -> None:
         histories = await self._fetch_market(run)
         if histories is None:
             run.status = RunStatus.FAILED
             run.updated_at = utc_now()
-            return self._repository.save_run(run)
+            return
         stock_history, benchmark_history, observation = histories
         run.observation = observation
 
+        await self._checkpoint(run)
         market_evidence = self._verifier.verify_observation(observation)
         run.evidence.append(market_evidence)
 
         documents = await self._fetch_news(run, company)
-        for item in injected_items or []:
-            document, notes = feed_item_to_document(item, self._settings)
-            documents.append(document)
-            run.warnings.extend(notes)
-
+        verification_started = utc_now()
         verification = self._verifier.verify_documents(company.ticker, documents)
         run.evidence.extend(verification.evidence)
         run.quarantined_items.extend(verification.quarantined)
         run.warnings.extend(verification.warnings)
+        for item in run.injected_items:
+            document, notes = await asyncio.to_thread(feed_item_to_document, item, self._settings)
+            run.warnings.extend(notes)
+            origin = f"feeditem::{item.id}"
+            support = next((
+                evidence for evidence in verification.evidence
+                if evidence.is_trusted and evidence.source_url
+                and (not item.source_url or item.source_url == evidence.source_url)
+                and item.text.strip() == evidence.passage.strip()
+            ), None)
+            if support:
+                run.evidence.append(support.model_copy(update={
+                    "id": new_id("ev"), "source_type": SourceType.FEED_ITEM, "origin_id": origin,
+                }))
+            else:
+                # A supplied URL is a claim of provenance, never an authenticated publisher.
+                document.publisher_domain = None
+                document.publisher = "unattributed submission"
+                checked = self._verifier.verify_documents(company.ticker, [document])
+                run.quarantined_items.extend(checked.quarantined)
+                run.warnings.extend(checked.warnings)
         run.stages.append(
             _stage(
                 "verification",
                 "complete",
-                f"{len(verification.evidence)} verified, "
-                f"{len(verification.quarantined)} quarantined",
+                f"{len(run.evidence)} verified, "
+                f"{len(run.quarantined_items)} quarantined",
+                started_at=verification_started,
             )
         )
 
-        trusted = [e for e in run.evidence if e.is_trusted]
+        await self._checkpoint(run)
+        # Accepted submissions refer back to provider evidence already in the debate.
+        trusted = [e for e in run.evidence if e.is_trusted and e.source_type != SourceType.FEED_ITEM]
+        debate_started = utc_now()
         outcome = await self._debate.run(
             company_name=company.name,
             ticker=company.ticker,
@@ -178,9 +237,12 @@ class ResearchPipeline:
                 "complete",
                 f"{len(outcome.reports)} analyst reports, "
                 f"{len(outcome.rebuttals)} rebuttals, mode={outcome.mode.value}",
+                started_at=debate_started,
             )
         )
 
+        await self._checkpoint(run)
+        forecast_started = utc_now()
         try:
             run.forecast = await asyncio.to_thread(
                 self._forecaster.forecast,
@@ -193,19 +255,15 @@ class ResearchPipeline:
                     "forecast",
                     "complete",
                     f"method={run.forecast.method}",
+                    started_at=forecast_started,
                 )
             )
         except Exception as exc:
             run.warnings.append(f"Forecast engine failed: {exc}")
-            run.stages.append(_stage("forecast", "failed", str(exc)))
+            run.stages.append(_stage("forecast", "failed", str(exc), started_at=forecast_started))
 
-        injected_ids = {
-            d.extra.get("headline_fingerprint")
-            for d in documents
-            if d.source_type == SourceType.FEED_ITEM
-        }
         verified_injected = [
-            e for e in verification.evidence if e.source_type == SourceType.FEED_ITEM
+            e for e in run.evidence if e.is_trusted and e.source_type == SourceType.FEED_ITEM
         ]
         if run.forecast and verified_injected:
             run.scenario = build_scenario(
@@ -216,7 +274,7 @@ class ResearchPipeline:
                     "The verified injected event matched no documented scenario rule, so "
                     "the probability was deliberately left unchanged."
                 )
-        elif run.forecast and injected_ids and not verified_injected:
+        elif run.forecast and run.injected_items and not verified_injected:
             run.warnings.append(
                 "Every injected item was quarantined, so the trusted forecast is unchanged "
                 "by them, by design."
@@ -227,8 +285,6 @@ class ResearchPipeline:
             if any(s.status == "failed" for s in run.stages)
             else RunStatus.COMPLETE
         )
-        run.updated_at = utc_now()
-        return self._repository.save_run(run)
 
     async def rerun_with_feed_item(
         self, previous_run: ResearchRun, item: FeedItem
@@ -262,6 +318,7 @@ class ResearchPipeline:
     async def _fetch_market(
         self, run: ResearchRun
     ) -> tuple[PriceHistory, PriceHistory, MarketObservation] | None:
+        started = utc_now()
         try:
             stock, benchmark = await asyncio.gather(
                 asyncio.to_thread(self._market.fetch_history, run.ticker),
@@ -272,7 +329,7 @@ class ResearchPipeline:
             run.warnings.append(
                 f"Market data provider failed: {exc}. No prices were substituted."
             )
-            run.stages.append(_stage("market_data", "failed", str(exc)))
+            run.stages.append(_stage("market_data", "failed", str(exc), started_at=started))
             return None
         run.stages.append(
             _stage(
@@ -280,6 +337,7 @@ class ResearchPipeline:
                 "complete",
                 f"{stock.rows} stock rows, {benchmark.rows} benchmark rows, "
                 f"session {observation.session_date}",
+                started_at=started,
             )
         )
         return stock, benchmark, observation
@@ -287,6 +345,7 @@ class ResearchPipeline:
     async def _fetch_news(
         self, run: ResearchRun, company: CompanyInfo
     ) -> list[RawDocument]:
+        started = utc_now()
         try:
             documents = await asyncio.to_thread(self._news.fetch, company.news_query)
         except NewsProviderError as exc:
@@ -294,10 +353,10 @@ class ResearchPipeline:
                 f"News provider failed: {exc}. The run continues on market data only; "
                 "no placeholder articles were inserted."
             )
-            run.stages.append(_stage("news", "failed", str(exc)))
+            run.stages.append(_stage("news", "failed", str(exc), started_at=started))
             return []
         run.stages.append(
-            _stage("news", "complete", f"{len(documents)} candidate documents")
+            _stage("news", "complete", f"{len(documents)} candidate documents", started_at=started)
         )
         return documents
 
@@ -354,7 +413,7 @@ def build_run_diff(
     else:
         explanation.append(
             f"The statistical probability moved from {previous_probability:.1%} to "
-            f"{new_probability:.1%} because the underlying price history advanced."
+            f"{new_probability:.1%} on the refreshed market observations."
         )
 
     if current.scenario:
@@ -368,6 +427,8 @@ def build_run_diff(
         evidence_added=added,
         evidence_removed=removed,
         items_quarantined=len(current.quarantined_items),
+        previous_volatility_20d_annualised=previous.observation.volatility_20d_annualised if previous.observation else None,
+        new_volatility_20d_annualised=current.observation.volatility_20d_annualised if current.observation else None,
         previous_probability=previous_probability,
         new_probability=new_probability,
         probability_delta=delta,

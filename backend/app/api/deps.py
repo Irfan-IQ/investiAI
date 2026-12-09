@@ -1,8 +1,12 @@
-"""Wiring. One instance of each service for the process lifetime."""
+"""FastAPI composition root. All requests share the selected repository."""
 
 from __future__ import annotations
 
 from functools import lru_cache
+from threading import Lock
+from typing import Annotated
+from fastapi import Depends
+from app.repositories.base import ResearchRepository
 
 from app.config import Settings, get_settings
 from app.repositories.memory import InMemoryResearchRepository
@@ -16,8 +20,26 @@ from app.services.portfolio.engine import PortfolioService
 from app.services.research.pipeline import ResearchPipeline
 
 
+_repository_lock = Lock()
+
+
+def get_repository() -> ResearchRepository:
+    with _repository_lock:
+        return _configured_repository()
+
+
 @lru_cache
-def get_repository() -> InMemoryResearchRepository:
+def _configured_repository() -> ResearchRepository:
+    settings = get_settings()
+    if settings.mongodb_uri:
+        from pymongo.errors import PyMongoError
+        from app.repositories.mongo import MongoRepository
+        try:
+            return MongoRepository(settings.mongodb_uri.get_secret_value(), settings.mongodb_database)
+        except PyMongoError:
+            fallback = InMemoryResearchRepository()
+            fallback.backend_name = "in-memory (configured MongoDB unavailable; not durable)"
+            return fallback
     return InMemoryResearchRepository()
 
 
@@ -26,12 +48,14 @@ def get_portfolio_service() -> PortfolioService:
     return PortfolioService(get_settings())
 
 
-@lru_cache
-def get_pipeline() -> ResearchPipeline:
-    settings: Settings = get_settings()
+def get_pipeline(
+    settings: Annotated[Settings, Depends(get_settings)] = None,
+    repository: Annotated[ResearchRepository, Depends(get_repository)] = None,
+) -> ResearchPipeline:
+    settings = settings or get_settings()
     return ResearchPipeline(
         settings=settings,
-        repository=get_repository(),
+        repository=repository or get_repository(),
         market=MarketDataService(settings),
         news=NewsService(settings),
         verifier=VerificationService(settings),

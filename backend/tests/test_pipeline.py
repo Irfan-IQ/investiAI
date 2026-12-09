@@ -161,15 +161,17 @@ class TestFeedItemNormalisation:
 
 class TestMarketShock:
     async def test_real_verified_event_is_accepted_and_audited(
-        self, pipeline: ResearchPipeline
+        self, settings: Settings, repository: InMemoryResearchRepository
     ) -> None:
+        document = trusted_news_document(text=REAL_EVENT, domain="rbi.org.in")
+        pipeline = build_pipeline(settings, repository, documents=[document])
         baseline = await pipeline.run("TCS.NS")
         run, diff = await pipeline.rerun_with_feed_item(
             baseline,
             FeedItem(
                 ticker="TCS.NS",
                 text=REAL_EVENT,
-                source_url="https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx",
+                source_url=document.url,
             ),
         )
         accepted = [e for e in run.evidence if e.source_type == SourceType.FEED_ITEM]
@@ -180,15 +182,17 @@ class TestMarketShock:
         assert any("passed verification" in e for e in diff.explanation)
 
     async def test_rate_decision_produces_a_labelled_scenario_not_a_hardcoded_move(
-        self, pipeline: ResearchPipeline
+        self, settings: Settings, repository: InMemoryResearchRepository
     ) -> None:
+        document = trusted_news_document(text=REAL_EVENT, domain="rbi.org.in")
+        pipeline = build_pipeline(settings, repository, documents=[document])
         baseline = await pipeline.run("TCS.NS")
         run, diff = await pipeline.rerun_with_feed_item(
             baseline,
             FeedItem(
                 ticker="TCS.NS",
                 text=REAL_EVENT,
-                source_url="https://www.rbi.org.in/x",
+                source_url=document.url,
             ),
         )
         assert run.scenario is not None

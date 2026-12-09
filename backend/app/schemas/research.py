@@ -94,6 +94,8 @@ class RunDiff(BaseModel):
     previous_probability: float | None = None
     new_probability: float | None = None
     probability_delta: float | None = None
+    previous_volatility_20d_annualised: float | None = None
+    new_volatility_20d_annualised: float | None = None
     probability_changed: bool = False
     explanation: list[str] = Field(default_factory=list)
 
@@ -103,3 +105,24 @@ class CompanyInfo(BaseModel):
     name: str
     sector: str
     news_query: str
+
+
+class CreateRunRequest(BaseModel):
+    ticker: str = Field(min_length=1, max_length=24)
+
+
+class ShockRequest(BaseModel):
+    """Arbitrary judge-submitted content. event_type is an untrusted hint."""
+
+    text: str = Field(min_length=1)
+    source_url: str | None = Field(default=None, max_length=2048)
+    event_type: str | None = Field(default=None, max_length=64)
+
+
+class ShockResponse(BaseModel):
+    run: ResearchRun
+    diff: RunDiff
+    previous_run: ResearchRun
+    # The item just submitted, so the client can show how *this* item was handled
+    # rather than every item carried forward from earlier reruns.
+    item: FeedItem

@@ -45,3 +45,7 @@ async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONRespons
         "The server failed to complete this request.",
         type(exc).__name__,
     )
+
+
+async def validation_exception_handler(_: Request, exc: Exception) -> JSONResponse:
+    return error_response(422, "invalid_request", "Request fields failed validation.")

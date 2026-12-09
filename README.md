@@ -76,9 +76,8 @@ changes.
    chip to open the exact source passage, publisher, timestamps and content hash. Scroll
    to *Rejected and quarantined inputs* to see what was kept out, and why.
 3. **Market Shock Lab** — three one-click presets:
-   - *Real event* (RBI rate decision from rbi.org.in) → verified, ingested, and a labelled
-     scenario overlay is published that deliberately leaves the relative-performance
-     probability unchanged, with the reasoning shown.
+   - For an accepted item, copy the full passage and URL of a verified news item.
+     A preset is quarantined if the current feed cannot substantiate it.
    - *Fake event* (uncorroborated fraud claim from an unknown domain) → quarantined; the
      trusted forecast does not move.
    - *Poisoned document* (prompt injection) → quarantined as **malicious** with the exact
@@ -174,6 +173,22 @@ frontend/src/
 | POST | `/api/portfolio/stress` | Re-stress a portfolio |
 | GET | `/api/portfolio/{id}` | One portfolio |
 
+Creation and shock requests wait for the terminal snapshot and return HTTP 200. Inspect
+`status` (`complete`, `partial`, or `failed`), `stages`, and `warnings` even on success.
+While a request is active, list runs to discover its ID and GET that ID for saved progress.
+The list defaults to the latest 25 runs and accepts `limit` from 1 to 100.
+
+A shock response contains `item`, `previous_run`, the new `run`, and `diff`. Each child
+rechecks all submissions against fresh evidence. Currently the full trimmed passage must
+match verified provider text and any supplied URL must match its source. Quarantined items
+are linked to the submission through `origin_id`. The diff compares evidence hashes,
+baseline probability and annualised volatility over 20 sessions. A missing value means
+the corresponding comparison is unavailable. Portfolio stress is a separate operation.
+
+Unknown tickers return 400, missing resources 404, unfinished shock parents 409,
+oversized submissions 413, and invalid request fields 422. Interactive request and
+response schemas are available at `/docs`.
+
 Errors are uniform: `{"error": {"code", "message", "detail"}, "at": "…"}`.
 
 ---
@@ -259,9 +274,9 @@ These are real and we would rather state them than paper over them.
   effective sample smaller than the row count suggests.
 - **Scenario magnitudes are declared assumptions**, not fitted effect sizes. They are
   labelled as such in the API and the UI.
-- **Storage is in-memory.** Runs are lost on restart; `/api/health` reports
-  `storage.durable: false`. A MongoDB implementation drops in behind
-  `repositories/base.ResearchRepository` without touching services or routes.
+- Set `MONGODB_URI` and optionally `MONGODB_DATABASE` for MongoDB Atlas. With no URI
+  or a connection failure during initialisation, storage is process-local. Check
+  `/api/health` for the active backend and durability before starting a run.
 - **Injection detection is pattern-based** and will not catch every phrasing. The
   structural controls described above are what the system actually relies on.
 - **Fixture analysts** are in use unless an LLM key is configured.
@@ -274,6 +289,5 @@ These are real and we would rather state them than paper over them.
 
 1. Wire a filings source (BSE/NSE corporate announcements) through the existing ingestion
    interface so claims can cite primary documents.
-2. Replace the in-memory repository with MongoDB Atlas behind the existing protocol.
-3. Strengthen the forecast: cross-sectional features and a walk-forward evaluation, so a
+2. Strengthen the forecast: cross-sectional features and a walk-forward evaluation, so a
    conditional model can earn a `backtested` calibration status honestly.

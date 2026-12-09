@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.repositories.base import ResearchRepository
 from pydantic import BaseModel
 
 from app.api.deps import get_repository
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.schemas.common import Mode, utc_now
 from app.schemas.research import CompanyInfo
 
@@ -40,9 +41,7 @@ class HealthResponse(BaseModel):
 
 
 @router.get("/health", response_model=HealthResponse)
-def health() -> HealthResponse:
-    settings = get_settings()
-    repository = get_repository()
+def health(settings: Settings = Depends(get_settings), repository: ResearchRepository = Depends(get_repository)) -> HealthResponse:
     live = settings.llm_configured
     return HealthResponse(
         status="ok",
@@ -81,5 +80,5 @@ def health() -> HealthResponse:
 
 
 @router.get("/companies", response_model=list[CompanyInfo])
-def companies() -> list[CompanyInfo]:
-    return list(get_settings().companies)
+def companies(settings: Settings = Depends(get_settings)) -> list[CompanyInfo]:
+    return list(settings.companies)

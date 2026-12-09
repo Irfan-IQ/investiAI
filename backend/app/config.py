@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.schemas.research import CompanyInfo
@@ -72,6 +73,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
+
+    mongodb_uri: SecretStr | None = None
+    mongodb_database: str = "investiai"
 
     app_name: str = "PromptWaves Research Desk"
     benchmark_ticker: str = "^NSEI"

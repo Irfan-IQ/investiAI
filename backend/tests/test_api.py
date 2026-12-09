@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import meta, portfolio as portfolio_routes, research as research_routes
 from app.config import Settings
 from app.main import create_app
 from app.repositories.memory import InMemoryResearchRepository
@@ -14,20 +13,20 @@ from tests.conftest import build_pipeline
 
 @pytest.fixture
 def client(
-    monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
     repository: InMemoryResearchRepository,
 ) -> TestClient:
     pipeline = build_pipeline(settings, repository)
 
-    for module in (research_routes, portfolio_routes):
-        monkeypatch.setattr(module, "get_pipeline", lambda: pipeline)
-        monkeypatch.setattr(module, "get_repository", lambda: repository)
-        monkeypatch.setattr(module, "get_settings", lambda: settings)
-    monkeypatch.setattr(meta, "get_repository", lambda: repository)
-    monkeypatch.setattr(meta, "get_settings", lambda: settings)
-
-    return TestClient(create_app())
+    app = create_app()
+    from app.api import deps
+    from app.config import get_settings
+    app.dependency_overrides.update({
+        deps.get_repository: lambda: repository,
+        deps.get_pipeline: lambda: pipeline,
+        get_settings: lambda: settings,
+    })
+    return TestClient(app)
 
 
 class TestMeta:
@@ -194,3 +193,84 @@ class TestPortfolioRoutes:
             json={"portfolio_id": "pf_missing", "shocks": [{"label": "x", "market_shock": -0.1}]},
         )
         assert response.status_code == 404
+
+
+def test_claimed_publisher_does_not_verify_submission(client: TestClient) -> None:
+    parent = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
+    response = client.post(f"/api/research/runs/{parent['id']}/shock", json={
+        "text": "An unreported contract was signed.", "source_url": "https://business-standard.com/article"
+    })
+    assert response.status_code == 200
+    child = response.json()["run"]
+    assert child["quarantined_items"]
+    assert child["scenario"] is None
+    assert child["forecast"]["probability"] == parent["forecast"]["probability"]
+    assert client.get(f"/api/research/runs/{parent['id']}").json() == parent
+
+
+def test_failed_reanalysis_retains_submission(client, settings, repository):
+    from app.api.deps import get_pipeline
+
+    parent = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
+    offline = build_pipeline(settings, repository, market_fails=True)
+    client.app.dependency_overrides[get_pipeline] = lambda: offline
+    result = client.post(f"/api/research/runs/{parent['id']}/shock", json={"text": "Update"}).json()
+    assert result["run"]["status"] == "failed"
+    assert result["run"]["quarantined_items"][0]["origin_id"] == f"feeditem::{result['item']['id']}"
+    assert result["diff"]["new_probability"] is None
+    assert client.get(f"/api/research/runs/{parent['id']}").json() == parent
+
+
+def test_run_visible_while_provider_is_busy(client, settings, repository):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.api.deps import get_pipeline
+    from tests.conftest import StubNewsService
+
+    started, release = Event(), Event()
+
+    class WaitingNews(StubNewsService):
+        def fetch(self, query):
+            started.set()
+            assert release.wait(15)
+            return super().fetch(query)
+
+    pipeline = build_pipeline(settings, repository)
+    pipeline._news = WaitingNews()
+    client.app.dependency_overrides[get_pipeline] = lambda: pipeline
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        request = worker.submit(client.post, "/api/research/runs", json={"ticker": "TCS.NS"})
+        try:
+            assert started.wait(15)
+            active, = client.get("/api/research/runs").json()
+            assert active["status"] == "running"
+            assert active["stages"][0]["name"] == "market_data"
+            result = client.post(f"/api/research/runs/{active['id']}/shock", json={"text": "Update"})
+            assert result.status_code == 409
+        finally:
+            release.set()
+        completed = request.result().json()
+    assert completed["id"] == active["id"]
+    assert completed["status"] == "complete"
+
+
+def test_fresh_event_creates_auditable_child(client, settings, repository):
+    from app.api.deps import get_pipeline
+    from tests.conftest import trusted_news_document
+
+    parent = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
+    event = trusted_news_document(title="Quarterly earnings update", text="Quarterly earnings grew.")
+    refreshed = build_pipeline(settings, repository, documents=[event])
+    client.app.dependency_overrides[get_pipeline] = lambda: refreshed
+    result = client.post(f"/api/research/runs/{parent['id']}/shock", json={
+        "text": event.text, "source_url": event.url, "event_type": "rumour"
+    }).json()
+    child = result["run"]
+    accepted, = [e for e in child["evidence"] if e["origin_id"] == f"feeditem::{result['item']['id']}"]
+    assert accepted["source_url"] == event.url
+    assert accepted["passage"] == event.text
+    assert accepted["verification_status"] == "verified"
+    assert result["diff"]["evidence_added"] >= 1
+    assert child["previous_run_id"] == parent["id"]
+    assert client.get(f"/api/research/runs/{child['id']}").json() == child
+    assert client.get(f"/api/research/runs/{parent['id']}").json() == parent
