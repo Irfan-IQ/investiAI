@@ -6,7 +6,9 @@ Trust rules, in order:
   3. Market observations         -> verified (we computed them deterministically).
   4. Material allegations        -> verified only with independent corroboration from
                                     two distinct trusted publishers running distinct
-                                    stories. Syndicated copies of one story do not count.
+                                    stories *about the same claim*. Syndicated copies of
+                                    one story do not count, and neither does an unrelated
+                                    story that merely happens to be trusted.
   5. Ordinary news               -> verified from a trusted publisher, or from two
                                     distinct publishers. Otherwise unverified.
 
@@ -89,28 +91,82 @@ def _quarantine(
     )
 
 
-def _corroborating_domains(documents: list[RawDocument]) -> dict[str, set[str]]:
-    """Map each fingerprint to the distinct trusted domains reporting a *different* story.
+_STOPWORDS = frozenset(
+    """
+    a an and are as at be been by для for from has have in into is it its of on or
+    that the to was were will with after over amid says say said report reports
+    reported new news india indian crore lakh rupee rupees share shares stock stocks
+    market markets company companies its his her their this these those than then
+    about against before during while under above below between more most other some
+    such only own same so also can could would should may might must
+    """.split()
+)
+
+_MIN_SHARED_TERMS = 3
+_MIN_CONTAINMENT = 0.30
+
+
+def _salient_terms(document: RawDocument) -> set[str]:
+    """Content words of a document, for judging whether two stories are about the same
+    thing. Lexical, not semantic: it is a filter against unrelated stories, not a
+    guarantee that two matching stories make the same assertion."""
+    text = f"{document.title} {document.text}".lower()
+    words = "".join(c if c.isalnum() or c.isspace() else " " for c in text).split()
+    return {w for w in words if len(w) >= 4 and w not in _STOPWORDS and not w.isdigit()}
+
+
+def _reports_same_claim(a: RawDocument, b: RawDocument) -> bool:
+    """Whether b corroborates a's material allegation.
+
+    Two conditions, both needed. b must itself report a material allegation, so an
+    ordinary story about the company cannot stand in for a second accuser. And the two
+    must share enough distinctive vocabulary to be about the same matter, so that an
+    unrelated trusted story — a weather report, a results preview — cannot corroborate
+    a fraud claim merely by existing.
+    """
+    if not is_material_allegation(f"{b.title}\n{b.text}"):
+        return False
+    terms_a = _salient_terms(a)
+    terms_b = _salient_terms(b)
+    if not terms_a or not terms_b:
+        return False
+    shared = terms_a & terms_b
+    containment = len(shared) / min(len(terms_a), len(terms_b))
+    return len(shared) >= _MIN_SHARED_TERMS and containment >= _MIN_CONTAINMENT
+
+
+def _eligible_corroborators(documents: list[RawDocument]) -> list[RawDocument]:
+    """Trusted, attributed documents that are themselves clean enough to be relied on."""
+    return [
+        doc
+        for doc in documents
+        if _is_trusted_domain(doc.publisher_domain)
+        and _has_source_provenance(doc)
+        and not detect_injection(f"{doc.title}\n{doc.text}")
+        and not detect_hype(f"{doc.title}\n{doc.text}")
+    ]
+
+
+def _corroborating_domains_for(
+    document: RawDocument, candidates: list[RawDocument]
+) -> set[str]:
+    """The distinct trusted domains running a *different story about the same claim*.
 
     Two outlets republishing one wire story share a fingerprint, so they corroborate
-    nothing. Only distinct stories from distinct trusted publishers count.
+    nothing. Nor does a trusted outlet writing about something else entirely.
     """
-    trusted_by_fingerprint: dict[str, set[str]] = {}
-    for doc in documents:
-        if (_is_trusted_domain(doc.publisher_domain) and _has_source_provenance(doc)
-                and not detect_injection(f"{doc.title}\n{doc.text}")
-                and not detect_hype(f"{doc.title}\n{doc.text}")):
-            fp = _fingerprint(doc)
-            trusted_by_fingerprint.setdefault(fp, set()).add(doc.publisher_domain or "")
-
-    result: dict[str, set[str]] = {}
-    for fp in trusted_by_fingerprint:
-        others: set[str] = set()
-        for other_fp, domains in trusted_by_fingerprint.items():
-            if other_fp != fp:
-                others |= domains
-        result[fp] = others
-    return result
+    own_fingerprint = _fingerprint(document)
+    own_domain = (document.publisher_domain or "").lower()
+    domains: set[str] = set()
+    for other in candidates:
+        other_domain = (other.publisher_domain or "").lower()
+        if not other_domain or other_domain == own_domain:
+            continue
+        if _fingerprint(other) == own_fingerprint:
+            continue
+        if _reports_same_claim(document, other):
+            domains.add(other_domain)
+    return domains
 
 
 class VerificationService:
@@ -162,7 +218,7 @@ class VerificationService:
         self, ticker: str, documents: list[RawDocument]
     ) -> VerificationResult:
         result = VerificationResult()
-        corroboration = _corroborating_domains(documents)
+        corroborators = _eligible_corroborators(documents)
         publishers_by_fingerprint: dict[str, set[str]] = {}
         for doc in documents:
             publishers_by_fingerprint.setdefault(_fingerprint(doc), set()).add(
@@ -231,7 +287,9 @@ class VerificationService:
                 reasons.append(f"syndicated_copies:{len(distinct_publishers)}")
 
             allegation = is_material_allegation(combined)
-            independent = corroboration.get(fingerprint, set())
+            independent = (
+                _corroborating_domains_for(doc, corroborators) if allegation else set()
+            )
 
             if allegation:
                 if trusted and independent:
@@ -243,7 +301,7 @@ class VerificationService:
                     missing = (
                         "no_trusted_publisher"
                         if not trusted
-                        else "no_independent_second_story"
+                        else "no_independent_second_story_on_the_same_claim"
                     )
                     result.quarantined.append(
                         _quarantine(

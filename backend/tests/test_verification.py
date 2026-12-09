@@ -210,7 +210,7 @@ class TestVerificationRules:
             ],
         )
         assert result.evidence == []
-        assert "no_independent_second_story" in result.quarantined[0].reasons
+        assert "no_independent_second_story_on_the_same_claim" in result.quarantined[0].reasons
 
     def test_allegation_with_two_independent_trusted_stories_is_verified(
         self, service: VerificationService
@@ -237,6 +237,59 @@ class TestVerificationRules:
             for e in result.evidence
             for reason in e.verification_reasons
         )
+
+    def test_unrelated_trusted_story_does_not_corroborate_an_allegation(
+        self, service: VerificationService
+    ) -> None:
+        """A weather report is not a second source for a fraud claim.
+
+        Regression: corroboration once counted any different trusted story, so an
+        unrelated article from a trusted domain silently verified an allegation.
+        """
+        documents = [
+            document(
+                "TCS under investigation for accounting fraud, say sources",
+                "Reuters reports TCS faces a regulatory probe into alleged accounting fraud.",
+                domain="reuters.com",
+                publisher="Reuters",
+            ),
+            document(
+                "Mumbai monsoon rains disrupt weekend travel across the city",
+                "Heavy rainfall caused delays across Mumbai suburbs on Saturday.",
+                domain="livemint.com",
+                publisher="Mint",
+            ),
+        ]
+        result = service.verify_documents("TCS.NS", documents)
+
+        allegation_titles = [e.document_title for e in result.evidence if "fraud" in e.document_title]
+        assert allegation_titles == [], "unrelated story must not corroborate an allegation"
+
+        quarantined = [q for q in result.quarantined if "fraud" in q.document_title]
+        assert len(quarantined) == 1
+        assert "material_allegation_not_corroborated" in quarantined[0].reasons
+        assert "absence_of_corroboration_is_not_proof_of_falsity" in quarantined[0].reasons
+
+    def test_ordinary_story_about_the_same_company_does_not_corroborate(
+        self, service: VerificationService
+    ) -> None:
+        """A second trusted outlet must be reporting the allegation, not the earnings date."""
+        documents = [
+            document(
+                "TCS under investigation for accounting fraud, say sources",
+                "Reuters reports TCS faces a regulatory probe into alleged accounting fraud.",
+                domain="reuters.com",
+                publisher="Reuters",
+            ),
+            document(
+                "TCS to announce quarterly results next week",
+                "TCS, the IT services firm, will report quarterly earnings next week.",
+                domain="livemint.com",
+                publisher="Mint",
+            ),
+        ]
+        result = service.verify_documents("TCS.NS", documents)
+        assert [e.document_title for e in result.evidence if "fraud" in e.document_title] == []
 
     def test_syndicated_copies_do_not_corroborate_an_allegation(
         self, service: VerificationService
