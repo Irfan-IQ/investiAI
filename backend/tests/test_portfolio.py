@@ -27,6 +27,17 @@ def service(settings: Settings) -> PortfolioService:
 
 
 class TestAllocation:
+    def test_invalid_numeric_candidates_and_duplicates_are_excluded(self) -> None:
+        weights, notes = allocate(
+            [candidate("A.NS", "IT", float("nan")),
+             candidate("B.NS", "IT", 0.8, float("inf")),
+             candidate("C.NS", "Energy", 0.8),
+             candidate("C.NS", "Energy", 0.9)],
+            max_position=0.2, max_sector=0.35, min_cash=0.1,
+        )
+        assert set(weights) == {"C.NS"}
+        assert any("duplicate" in note for note in notes)
+
     def test_position_cap_is_never_exceeded(self) -> None:
         weights, _ = allocate(
             [candidate("A.NS", "IT", 0.90), candidate("B.NS", "Energy", 0.55)],
@@ -128,6 +139,20 @@ class TestAllocation:
 
 
 class TestPortfolioConstruction:
+    def test_nonpositive_capital_is_rejected(self, service: PortfolioService) -> None:
+        with pytest.raises(ValueError):
+            service.build([candidate("A.NS", "IT", 0.8)], virtual_capital=0)
+
+    def test_observed_drawdown_blocks_new_allocation(self, service: PortfolioService) -> None:
+        portfolio = service.build(
+            [candidate("A.NS", "IT", 0.8)],
+            observed_nav=pd.Series([100_000.0, 120_000.0, 90_000.0]),
+        )
+        assert portfolio.holdings == []
+        assert portfolio.cash == portfolio.virtual_capital
+        assert portfolio.risk_metrics.observed_drawdown == pytest.approx(-0.25)
+        assert portfolio.risk_metrics.drawdown_breached
+
     def test_built_portfolio_reports_no_violations(self, service: PortfolioService) -> None:
         portfolio = service.build(
             [
@@ -191,6 +216,10 @@ class TestPortfolioConstruction:
 
 
 class TestStressAndDrawdown:
+    def test_stress_rejects_loss_exceeding_asset_value(self) -> None:
+        with pytest.raises(ValueError):
+            apply_stress([], StressShock(label="invalid", market_shock=-1.1), virtual_capital=100)
+
     def test_stress_loss_is_the_weighted_asset_shock(self) -> None:
         holdings = [
             Holding(

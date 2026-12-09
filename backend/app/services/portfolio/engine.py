@@ -6,6 +6,7 @@ guarantee against loss.
 
 from __future__ import annotations
 
+import math
 import pandas as pd
 
 from app.config import Settings
@@ -41,9 +42,12 @@ class PortfolioService:
         virtual_capital: float | None = None,
         constraints: PortfolioConstraints | None = None,
         price_history: pd.DataFrame | None = None,
+        observed_nav: pd.Series | None = None,
         shocks: list[StressShock] | None = None,
     ) -> Portfolio:
-        capital = virtual_capital or self._settings.virtual_capital
+        capital = self._settings.virtual_capital if virtual_capital is None else virtual_capital
+        if not math.isfinite(capital) or capital <= 0:
+            raise ValueError("virtual capital must be positive and finite")
         limits = constraints or PortfolioConstraints()
 
         weights, notes = allocate(
@@ -53,6 +57,17 @@ class PortfolioService:
             min_cash=limits.min_cash_weight,
             min_probability=limits.min_probability,
         )
+        observed_drawdown = max_drawdown(observed_nav) if observed_nav is not None else None
+        observed_breach = bool(
+            observed_drawdown is not None
+            and abs(observed_drawdown) > limits.drawdown_intervention
+        )
+        if observed_breach:
+            weights = {}
+            notes.append(
+                "Observed drawdown breached the intervention threshold; new risk "
+                "allocations were blocked and capital remains in cash."
+            )
         if limits.min_probability < 0.50:
             notes.append(
                 f"Inclusion threshold was lowered to {limits.min_probability:.0%}, below a "
@@ -96,7 +111,7 @@ class PortfolioService:
                     "weights. Hindsight on current weights, not a live track record."
                 )
 
-        drawdown_breached = bool(
+        drawdown_breached = observed_breach or bool(
             simulated_drawdown is not None
             and abs(simulated_drawdown) > limits.drawdown_intervention
         )
@@ -107,14 +122,14 @@ class PortfolioService:
             largest_position_weight=round(max((h.weight for h in holdings), default=0.0), 6),
             largest_sector_weight=round(max(sector_exposure.values(), default=0.0), 6),
             concentration_hhi=round(sum(h.weight**2 for h in holdings), 6),
-            observed_drawdown=None,
+            observed_drawdown=observed_drawdown,
             simulated_drawdown=simulated_drawdown,
             simulated_drawdown_note=simulated_note,
             drawdown_breached=drawdown_breached,
         )
 
         violations = self._check(holdings, sector_exposure, cash_weight, limits, risk)
-        if drawdown_breached:
+        if simulated_drawdown is not None and abs(simulated_drawdown) > limits.drawdown_intervention:
             notes.append(
                 f"Simulated drawdown {simulated_drawdown:.1%} exceeds the "
                 f"{limits.drawdown_intervention:.0%} intervention threshold: "
@@ -204,7 +219,7 @@ class PortfolioService:
                 ConstraintViolation(
                     constraint="drawdown_intervention",
                     detail=(
-                        f"simulated drawdown {risk.simulated_drawdown:.2%} breaches the "
+                        f"drawdown {risk.observed_drawdown if risk.observed_drawdown is not None else risk.simulated_drawdown:.2%} breaches the "
                         f"{limits.drawdown_intervention:.0%} threshold"
                     ),
                     severity="warning",
