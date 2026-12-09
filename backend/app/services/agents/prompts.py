@@ -60,9 +60,11 @@ def render_evidence(evidence: list[Evidence], *, max_chars: int) -> str:
     if not evidence:
         return "(no verified evidence available)"
     parts: list[str] = []
-    for item in evidence:
+    for item in evidence[:20]:
         published = item.published_at.isoformat() if item.published_at else "unknown"
-        publisher = item.provenance.publisher or item.provenance.provider
+        publisher = sanitise_for_prompt(
+            item.provenance.publisher or item.provenance.provider, max_chars=120
+        ).replace('"', "'")
         title = sanitise_for_prompt(item.document_title, max_chars=200)
         passage = sanitise_for_prompt(item.passage, max_chars=max_chars)
         parts.append(
