@@ -1,0 +1,108 @@
+import type {
+  CompanyInfo,
+  HealthResponse,
+  Portfolio,
+  PortfolioConstraints,
+  ResearchRun,
+  ShockResponse,
+  StressResult,
+} from "../types/contracts";
+
+const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "network_unreachable",
+      `Cannot reach the research API at ${BASE_URL}. Is the backend running?`,
+    );
+  }
+
+  if (!response.ok) {
+    let code = "error";
+    let message = `Request failed with status ${response.status}.`;
+    try {
+      const body = await response.json();
+      if (body?.error) {
+        code = body.error.code ?? code;
+        message = body.error.message ?? message;
+        if (body.error.detail) message += ` (${body.error.detail})`;
+      } else if (Array.isArray(body?.detail)) {
+        message = body.detail.map((d: { msg?: string }) => d.msg ?? "invalid input").join("; ");
+        code = "validation_error";
+      }
+    } catch {
+      /* keep the generic message */
+    }
+    throw new ApiError(response.status, code, message);
+  }
+
+  return (await response.json()) as T;
+}
+
+export const api = {
+  health: () => request<HealthResponse>("/api/health"),
+
+  companies: () => request<CompanyInfo[]>("/api/companies"),
+
+  createRun: (ticker: string) =>
+    request<ResearchRun>("/api/research/runs", {
+      method: "POST",
+      body: JSON.stringify({ ticker }),
+    }),
+
+  listRuns: () => request<ResearchRun[]>("/api/research/runs"),
+
+  getRun: (runId: string) => request<ResearchRun>(`/api/research/runs/${runId}`),
+
+  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string) =>
+    request<ShockResponse>(`/api/research/runs/${runId}/shock`, {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        source_url: sourceUrl?.trim() ? sourceUrl.trim() : null,
+        event_type: eventType?.trim() ? eventType.trim() : null,
+      }),
+    }),
+
+  buildPortfolio: (
+    runIds: string[],
+    virtualCapital?: number,
+    constraints?: PortfolioConstraints,
+  ) =>
+    request<Portfolio>("/api/portfolio", {
+      method: "POST",
+      body: JSON.stringify({
+        run_ids: runIds,
+        virtual_capital: virtualCapital ?? null,
+        constraints: constraints ?? null,
+      }),
+    }),
+
+  stressPortfolio: (portfolioId: string, shocks: { label: string; market_shock: number }[]) =>
+    request<Portfolio>("/api/portfolio/stress", {
+      method: "POST",
+      body: JSON.stringify({ portfolio_id: portfolioId, shocks }),
+    }),
+};
+
+export type { StressResult };

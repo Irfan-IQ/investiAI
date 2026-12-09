@@ -1,0 +1,279 @@
+# Indian Equity Research Desk
+
+An evidence-driven, citation-checked, manipulation-resistant AI research desk for NSE-listed
+companies. Built for **PromptWaves** (problem statement: *Signal in the Noise*).
+
+> **Educational research and paper trading only. This is not investment advice.** No real
+> trade is placed, no brokerage is connected, and no return is promised. Probabilities are
+> historical frequencies with documented limitations.
+
+---
+
+## What it does
+
+For a chosen NSE company it will:
+
+1. Fetch end-of-day price history for the stock and the NIFTY 50 benchmark, and derive
+   returns, relative return and realised volatility.
+2. Fetch recent attributed news, then **verify or quarantine** every document: prompt
+   injection, promotional hype, unsourced rumour, syndicated duplicates, unknown
+   publishers and uncorroborated allegations are all excluded from analyst context.
+3. Run **Bull, Bear and Quant** analysts in parallel on trusted evidence only, then one
+   bounded cross-examination round, then a separate **Judge** that writes the thesis.
+4. **Validate every claim** against the evidence set: unknown evidence IDs, passages that
+   do not discuss the claim, and numbers absent from the cited passage are rejected rather
+   than published as fact.
+5. Produce a **measurable probability** that the stock beats the benchmark over the next 20
+   trading sessions, with sample size, Brier score and limitations — or an explicit
+   *unavailable* status when history is too short.
+6. Build a **paper portfolio** under deterministic position, sector, cash and drawdown
+   constraints, with stress tests.
+7. Accept an **arbitrary injected feed item** from a judge, verify it independently, re-run
+   the research and show a before/after audit trail.
+
+---
+
+## Quick start
+
+Two terminals. Python 3.11+ and Node 20+.
+
+**Backend**
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --reload --port 8000
+```
+
+**Frontend**
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (usually http://localhost:5173). The API is at
+http://127.0.0.1:8000, with interactive docs at http://127.0.0.1:8000/docs.
+
+If port 8000 is taken, run the backend on another port and point the frontend at it:
+
+```bash
+echo "VITE_API_BASE_URL=http://127.0.0.1:8010" > frontend/.env.local
+```
+
+No API key is required to run the whole flow. See **Fixture mode** below for what that
+changes.
+
+---
+
+## Demo script
+
+1. **Research Dashboard** — pick a company, press *Run research*. Watch the five pipeline
+   stages, the market observation, and the forecast with its diagnostics.
+2. **Agent Debate & Evidence** — read the three analyst reports. Click any `cite ev_…`
+   chip to open the exact source passage, publisher, timestamps and content hash. Scroll
+   to *Rejected and quarantined inputs* to see what was kept out, and why.
+3. **Market Shock Lab** — three one-click presets:
+   - *Real event* (RBI rate decision from rbi.org.in) → verified, ingested, and a labelled
+     scenario overlay is published that deliberately leaves the relative-performance
+     probability unchanged, with the reasoning shown.
+   - *Fake event* (uncorroborated fraud claim from an unknown domain) → quarantined; the
+     trusted forecast does not move.
+   - *Poisoned document* (prompt injection) → quarantined as **malicious** with the exact
+     patterns listed; it never reaches analyst context.
+   Each injection preserves the previous run and shows a before/after diff.
+4. **Paper Portfolio** — select runs, build, inspect constraints, run extra stress shocks.
+
+---
+
+## Data sources and terms
+
+| Source | Used for | Notes |
+| --- | --- | --- |
+| [yfinance](https://github.com/ranaroussi/yfinance) (Yahoo Finance) | End-of-day adjusted price history for `*.NS` tickers and `^NSEI` | **Delayed, not real-time.** The UI and API both state this. Subject to Yahoo's terms; used here for non-commercial educational research. |
+| Google News RSS (India edition) | Recent attributed headlines and RSS summaries | Headline and summary only; full article bodies are not fetched. The originating publisher is read from the RSS `<source>` element, since Google News is a syndicator. |
+| Judge-submitted feed items | Market Shock Lab | Arbitrary text with an optional URL. Treated as untrusted data; the declared `event_type` is recorded as a hint and never used for routing or verification. |
+
+Every claim in the UI links to the document and passage it came from. Nothing is cited
+that was not actually retrieved.
+
+**Not yet integrated:** company filings. `SourceType.FILING` exists in the contracts and
+the ingestion interface accommodates it, but no filings provider is wired up. The system
+reports this rather than implying filings were read.
+
+---
+
+## Models and AI assistant disclosure
+
+- **Analyst and judge agents:** provider-agnostic adapter supporting Anthropic
+  (`claude-sonnet-5-5` by default) and OpenAI (`gpt-4o-mini` by default) over plain HTTP,
+  selected by `LLM_PROVIDER` plus the matching API key.
+- **Forecasting:** scikit-learn `LogisticRegression` and a transparent empirical base
+  rate. No LLM is involved in any number.
+- **Portfolio:** deterministic Python. No LLM is involved in any weight or risk figure.
+- **AI coding assistant:** this repository was written with **Claude Code (Claude Opus)**
+  as a coding assistant. All architecture decisions, verification rules and tests were
+  reviewed and executed locally.
+
+### Fixture mode
+
+With no LLM credential configured, the analyst and judge roles are served by
+**deterministic fixtures** in `backend/app/services/agents/fixtures.py`. These are not
+language models and are never presented as such:
+
+- every report carries `mode: "fixture"`,
+- the UI labels them `FIXTURE (NOT MODEL OUTPUT)` and the health banner says so,
+- a run warning states it explicitly,
+- they read the same verified evidence, cite real evidence IDs, and format every number
+  from the market observation rather than inventing one.
+
+Set `ANTHROPIC_API_KEY` in `backend/.env` to switch the same pipeline to live model calls.
+Everything else — verification, citation validation, forecasting, portfolio, shock
+handling — is live in both modes.
+
+---
+
+## Architecture
+
+Modular monolith. Domain logic is independent of HTTP routes and provider SDKs.
+
+```
+backend/app/
+  main.py              FastAPI app, CORS, uniform error handling
+  config.py            Settings, company universe, trusted publisher list
+  schemas/             Pydantic contracts (mirrored in frontend/src/types/contracts.ts)
+  api/                 Routes: meta, research, portfolio
+  services/
+    ingestion/         yfinance adapter, Google News RSS adapter, guarded URL fetch
+    evidence/          injection detection, verification/quarantine, claim validation
+    agents/            LLM adapter, prompts, fixtures, debate orchestration
+    forecasting/       features, forecast engine, scenario overlay
+    portfolio/         allocation, constraints, stress
+    research/          pipeline orchestration and run diffing
+  repositories/        persistence protocol + in-memory implementation
+frontend/src/
+  types/contracts.ts   TypeScript mirror of the Pydantic contracts
+  services/api.ts      typed API client with structured errors
+  components/          shared UI, evidence and citation drill-down
+  pages/               the four views
+```
+
+### API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | What is live: data providers, agent mode, storage durability |
+| GET | `/api/companies` | Configured company universe |
+| POST | `/api/research/runs` | Start a research run (`{ticker}`) |
+| GET | `/api/research/runs` | Recent runs |
+| GET | `/api/research/runs/{id}` | One run |
+| POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?}`) |
+| POST | `/api/portfolio` | Build a paper portfolio (`{run_ids, virtual_capital?, constraints?}`) |
+| POST | `/api/portfolio/stress` | Re-stress a portfolio |
+| GET | `/api/portfolio/{id}` | One portfolio |
+
+Errors are uniform: `{"error": {"code", "message", "detail"}, "at": "…"}`.
+
+---
+
+## Key design decisions
+
+**Trusted domains do not establish truth.** The publisher allow-list makes a source
+*citable*, not correct. Claim support is checked separately, and an injection attempt
+published on a trusted domain is still quarantined (there is a test for exactly that).
+
+**Syndicated copies are not corroboration.** Five outlets republishing one wire story
+share a headline fingerprint and corroborate nothing. A material allegation — fraud, a
+regulatory probe, insolvency — is accepted only with two *distinct* stories from two
+distinct trusted publishers. Lack of corroboration is recorded as "not corroborated",
+never as proof of falsity.
+
+**Injection defence is structural, not just regex.** Patterns are defence-in-depth. The
+load-bearing controls are: quarantined content never enters a prompt at all; evidence is
+delivered inside delimited `<UNTRUSTED_DOCUMENT>` blocks after delimiter-breaking
+sanitisation; agents have no tools, no shell and no network; and every returned claim is
+re-validated against a fixed evidence set, so a model that is successfully manipulated
+still cannot publish an uncited or mis-cited claim.
+
+**Not every shock should move the number.** The statistical probability is computed from
+price history against the benchmark. A verified policy-rate change moves the discount rate
+for *every* listed company, so its effect on one stock *relative to the index* is not
+determined by the event; the baseline is left alone and the reasoning is published. A
+verified company-specific event (earnings, a regulatory penalty, an order win) does shift a
+**separately labelled, explicitly hypothetical scenario estimate** by a declared
+assumption, never the statistical baseline. Scenario rules live in
+`services/forecasting/scenario.py`.
+
+**An unvalidated probability is never called calibrated.** The logistic model is used only
+if it beats the base rate on a chronological holdout with a 20-session purge between train
+and validation. On the live data we tested, it did not, so the system reports the empirical
+base rate and marks it `unvalidated`. That is the honest answer, not a bug.
+
+**Risk limits are not breached by rounding.** Weights are floored, not rounded, so a
+presentation rounding cannot push a sector above its cap.
+
+---
+
+## Tests
+
+```bash
+cd backend
+.venv/bin/python -m pytest -m "not live"   # 118 tests, no network
+.venv/bin/python -m pytest -m live         # 6 tests, hits yfinance + Google News
+cd ../frontend && npm run build            # type-check + production build
+```
+
+Latest local run: **118 offline tests passed**, **6 live provider tests passed**,
+frontend production build clean.
+
+Coverage maps to the acceptance criteria:
+
+| Requirement | Tests |
+| --- | --- |
+| Real market fetch returns timestamped observations or an explicit provider error | `test_live_providers.py`, `test_pipeline.py::test_market_data_outage_fails_honestly…` |
+| Three analysts, rebuttals, separate judge; no unsupported claim shown as verified | `test_pipeline.py::TestBaselineRun` |
+| Fabricated evidence IDs and mismatched passages rejected | `test_validation.py` |
+| Unverified allegation and injected instructions quarantined; forecast unchanged | `test_verification.py`, `test_pipeline.py::TestMarketShock` |
+| Verified event triggers reassessment with an audit trail | `test_pipeline.py::test_real_verified_event_is_accepted_and_audited` |
+| Portfolio obeys position, sector, cash and long-only limits; infeasible cases handled | `test_portfolio.py::TestAllocation`, `TestPortfolioConstruction` |
+| Stress loss and drawdown tested independently | `test_portfolio.py::TestStressAndDrawdown` |
+| Forecast validation prevents look-ahead leakage | `test_forecasting.py::TestLabelConstruction` |
+| Frontend builds and the core flow works end to end | `npm run build`, plus a manual browser pass of all four views |
+
+---
+
+## Limitations
+
+These are real and we would rather state them than paper over them.
+
+- **No filings ingestion.** Price history and headline-level news only. Valuation,
+  guidance and segment data are absent, so analyst reasoning is thin on fundamentals.
+- **Prices are end-of-day and delayed.** Nothing here is a real-time quote.
+- **News is headline plus RSS summary.** Full article bodies are not retrieved, so a claim
+  is only ever supported to headline depth.
+- **The probability is a base rate.** On the data we tested, the logistic model did not
+  beat it out of sample, so the reported number does not discriminate between market
+  states and is marked `unvalidated`. Overlapping 20-session windows also make the
+  effective sample smaller than the row count suggests.
+- **Scenario magnitudes are declared assumptions**, not fitted effect sizes. They are
+  labelled as such in the API and the UI.
+- **Storage is in-memory.** Runs are lost on restart; `/api/health` reports
+  `storage.durable: false`. A MongoDB implementation drops in behind
+  `repositories/base.ResearchRepository` without touching services or routes.
+- **Injection detection is pattern-based** and will not catch every phrasing. The
+  structural controls described above are what the system actually relies on.
+- **Fixture analysts** are in use unless an LLM key is configured.
+- **Single-company portfolios in the demo.** The API accepts multiple `run_ids` and the
+  allocator handles multi-name and multi-sector books (tested), but the walkthrough
+  analyses one company at a time.
+- **No authentication.** Intended to run locally for judging.
+
+## Remaining work
+
+1. Wire a filings source (BSE/NSE corporate announcements) through the existing ingestion
+   interface so claims can cite primary documents.
+2. Replace the in-memory repository with MongoDB Atlas behind the existing protocol.
+3. Strengthen the forecast: cross-sectional features and a walk-forward evaluation, so a
+   conditional model can earn a `backtested` calibration status honestly.

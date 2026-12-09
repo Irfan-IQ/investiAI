@@ -1,0 +1,124 @@
+"""Runtime configuration. Secrets come from the environment only."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.schemas.research import CompanyInfo
+
+# Publishers we will accept as a corroborating source. Being on this list makes a
+# source citable, not true: claim support is checked separately.
+TRUSTED_NEWS_DOMAINS: frozenset[str] = frozenset(
+    {
+        "nseindia.com",
+        "bseindia.com",
+        "sebi.gov.in",
+        "rbi.org.in",
+        "reuters.com",
+        "bloomberg.com",
+        "economictimes.indiatimes.com",
+        "livemint.com",
+        "business-standard.com",
+        "thehindubusinessline.com",
+        "moneycontrol.com",
+        "financialexpress.com",
+        "cnbctv18.com",
+        "ndtvprofit.com",
+        "marketwatch.com",
+        "tcs.com",
+        "infosys.com",
+        "hdfcbank.com",
+        "relianceindustries.com",
+    }
+)
+
+COMPANY_UNIVERSE: tuple[CompanyInfo, ...] = (
+    CompanyInfo(
+        ticker="TCS.NS",
+        name="Tata Consultancy Services",
+        sector="Information Technology",
+        news_query='"Tata Consultancy Services" OR TCS stock NSE',
+    ),
+    CompanyInfo(
+        ticker="INFY.NS",
+        name="Infosys",
+        sector="Information Technology",
+        news_query='"Infosys" stock NSE',
+    ),
+    CompanyInfo(
+        ticker="RELIANCE.NS",
+        name="Reliance Industries",
+        sector="Energy",
+        news_query='"Reliance Industries" stock NSE',
+    ),
+    CompanyInfo(
+        ticker="HDFCBANK.NS",
+        name="HDFC Bank",
+        sector="Financials",
+        news_query='"HDFC Bank" stock NSE',
+    ),
+    CompanyInfo(
+        ticker="SUNPHARMA.NS",
+        name="Sun Pharmaceutical Industries",
+        sector="Healthcare",
+        news_query='"Sun Pharmaceutical" stock NSE',
+    ),
+)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    app_name: str = "PromptWaves Research Desk"
+    benchmark_ticker: str = "^NSEI"
+    benchmark_name: str = "NIFTY 50"
+    forecast_horizon_trading_days: int = 20
+    forecast_lookback_trading_days: int = 750
+
+    # LLM provider. Absent key => explicitly labelled fixture mode.
+    llm_provider: str = "anthropic"
+    anthropic_api_key: str | None = None
+    anthropic_model: str = "claude-sonnet-5-5"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    llm_timeout_seconds: float = 60.0
+    llm_max_output_tokens: int = 2000
+
+    # Ingestion limits. Bounded input sizes are a security control.
+    news_max_items: int = 12
+    news_timeout_seconds: float = 20.0
+    max_passage_chars: int = 1200
+    max_feed_item_chars: int = 8000
+    http_max_response_bytes: int = 2_000_000
+
+    virtual_capital: float = 100_000.0
+
+    # The Vite dev server moves port when 5173 is busy, so allow any localhost port.
+    # Credentials are not allowed on CORS requests, so this only exposes local reads.
+    cors_origin_regex: str = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+    cors_origins: list[str] = []
+
+    @property
+    def llm_configured(self) -> bool:
+        if self.llm_provider == "anthropic":
+            return bool(self.anthropic_api_key)
+        if self.llm_provider == "openai":
+            return bool(self.openai_api_key)
+        return False
+
+    @property
+    def companies(self) -> tuple[CompanyInfo, ...]:
+        return COMPANY_UNIVERSE
+
+    def company(self, ticker: str) -> CompanyInfo | None:
+        upper = ticker.upper()
+        return next((c for c in COMPANY_UNIVERSE if c.ticker.upper() == upper), None)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

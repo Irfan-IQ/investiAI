@@ -1,0 +1,51 @@
+"""Forecast contract. A probability we cannot measure is reported as unavailable."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import CalibrationStatus, new_id, utc_now
+
+
+class ForecastDiagnostics(BaseModel):
+    """Everything a judge needs to decide whether to trust the number."""
+
+    sample_size: int
+    positive_cases: int
+    lookback_trading_days: int
+    base_rate: float | None = None
+    brier_score: float | None = None
+    baseline_brier_score: float | None = None
+    validation_scheme: str | None = None
+    purge_trading_days: int | None = None
+
+
+class Forecast(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("fc"))
+    event: str
+    benchmark: str
+    horizon_trading_days: int
+    probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    method: str
+    calibration_status: CalibrationStatus = CalibrationStatus.UNVALIDATED
+    as_of: datetime = Field(default_factory=utc_now)
+    evidence_ids: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    diagnostics: ForecastDiagnostics | None = None
+    available: bool = True
+    unavailable_reason: str | None = None
+
+
+class ScenarioAdjustment(BaseModel):
+    """A separately labelled scenario estimate. Never overwrites the statistical baseline."""
+
+    id: str = Field(default_factory=lambda: new_id("sc"))
+    label: str
+    rationale: str
+    rule_applied: str
+    baseline_probability: float | None = None
+    scenario_probability: float | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    is_hypothetical: bool = True

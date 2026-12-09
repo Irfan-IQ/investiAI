@@ -1,0 +1,331 @@
+"""Debate orchestration: three analysts in parallel, one rebuttal round, then the Judge.
+
+Every model output is parsed into our schema and every claim is validated against the
+run's evidence before it is published. If a role's model call fails we substitute a
+labelled fixture report for that role and record a warning, rather than dropping the
+analyst or inventing content.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.config import Settings
+from app.schemas.agents import AgentReport, Rebuttal, Thesis
+from app.schemas.common import AgentRole, ClaimKind, Mode
+from app.schemas.evidence import Claim, Evidence
+from app.schemas.research import MarketObservation
+from app.services.agents import fixtures, prompts
+from app.services.agents.llm import LLMClient, LLMError
+from app.services.evidence.validation import ClaimValidator
+
+ANALYST_ROLES: tuple[AgentRole, ...] = (AgentRole.BULL, AgentRole.BEAR, AgentRole.QUANT)
+_REBUTTAL_PAIRS: tuple[tuple[AgentRole, AgentRole], ...] = (
+    (AgentRole.BULL, AgentRole.BEAR),
+    (AgentRole.BEAR, AgentRole.BULL),
+    (AgentRole.QUANT, AgentRole.BULL),
+)
+_MAX_CLAIMS = 6
+_MAX_LIST = 5
+
+
+@dataclass
+class DebateOutcome:
+    reports: list[AgentReport] = field(default_factory=list)
+    rebuttals: list[Rebuttal] = field(default_factory=list)
+    thesis: Thesis | None = None
+    warnings: list[str] = field(default_factory=list)
+    mode: Mode = Mode.LIVE
+
+
+def _as_str(value: Any, limit: int = 2000) -> str:
+    return str(value).strip()[:limit] if value is not None else ""
+
+
+def _as_str_list(value: Any, limit: int = _MAX_LIST) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [_as_str(v, 600) for v in value if _as_str(v, 600)][:limit]
+
+
+def _parse_claims(value: Any) -> list[Claim]:
+    if not isinstance(value, list):
+        return []
+    claims: list[Claim] = []
+    for raw in value[:_MAX_CLAIMS]:
+        if not isinstance(raw, dict):
+            continue
+        text = _as_str(raw.get("text"), 600)
+        if not text:
+            continue
+        ids = raw.get("evidence_ids")
+        evidence_ids = (
+            [_as_str(i, 64) for i in ids if _as_str(i, 64)][:5]
+            if isinstance(ids, list)
+            else []
+        )
+        kind = (
+            ClaimKind.INFERENCE
+            if _as_str(raw.get("kind")).lower() == "inference"
+            else ClaimKind.FACT
+        )
+        claims.append(Claim(text=text, evidence_ids=evidence_ids, kind=kind))
+    return claims
+
+
+class DebateService:
+    """Runs the analyst debate, live if a credential exists, otherwise with fixtures."""
+
+    def __init__(self, settings: Settings, llm: LLMClient | None) -> None:
+        self._settings = settings
+        self._llm = llm
+
+    @property
+    def mode(self) -> Mode:
+        return Mode.LIVE if self._llm else Mode.FIXTURE
+
+    async def run(
+        self,
+        *,
+        company_name: str,
+        ticker: str,
+        observation: MarketObservation | None,
+        evidence: list[Evidence],
+        quarantined_count: int,
+    ) -> DebateOutcome:
+        outcome = DebateOutcome(mode=self.mode)
+        validator = ClaimValidator(evidence)
+        evidence_block = prompts.render_evidence(
+            evidence, max_chars=self._settings.max_passage_chars
+        )
+        horizon = self._settings.forecast_horizon_trading_days
+        benchmark = self._settings.benchmark_name
+
+        if self._llm is None:
+            outcome.warnings.append(
+                "No LLM credential configured: analyst reports are deterministic fixtures, "
+                "not model output."
+            )
+            reports = [
+                fixtures.build_fixture_report(
+                    role,
+                    company_name=company_name,
+                    observation=observation,
+                    evidence=evidence,
+                )
+                for role in ANALYST_ROLES
+            ]
+        else:
+            results = await asyncio.gather(
+                *(
+                    self._analyst(
+                        role,
+                        company_name=company_name,
+                        ticker=ticker,
+                        benchmark=benchmark,
+                        horizon=horizon,
+                        evidence_block=evidence_block,
+                    )
+                    for role in ANALYST_ROLES
+                ),
+                return_exceptions=True,
+            )
+            reports = []
+            for role, result in zip(ANALYST_ROLES, results, strict=True):
+                if isinstance(result, AgentReport):
+                    reports.append(result)
+                    continue
+                outcome.warnings.append(
+                    f"{role.value} analyst model call failed ({result}); substituted a "
+                    "labelled fixture report."
+                )
+                reports.append(
+                    fixtures.build_fixture_report(
+                        role,
+                        company_name=company_name,
+                        observation=observation,
+                        evidence=evidence,
+                    )
+                )
+
+        for report in reports:
+            report.claims = validator.validate_all(report.claims)
+        outcome.reports = reports
+        outcome.warnings.extend(_citation_warnings(reports))
+
+        by_role = {r.role: r for r in reports}
+        if self._llm is None:
+            outcome.rebuttals = [
+                fixtures.build_fixture_rebuttal(role, opponent)
+                for role, opponent in _REBUTTAL_PAIRS
+            ]
+        else:
+            pairs = [
+                (role, opponent)
+                for role, opponent in _REBUTTAL_PAIRS
+                if opponent in by_role
+            ]
+            rebuttal_results = await asyncio.gather(
+                *(
+                    self._rebuttal(role, by_role[opponent], evidence_block)
+                    for role, opponent in pairs
+                ),
+                return_exceptions=True,
+            )
+            for (role, opponent), result in zip(pairs, rebuttal_results, strict=True):
+                if isinstance(result, Rebuttal):
+                    outcome.rebuttals.append(result)
+                else:
+                    outcome.warnings.append(
+                        f"{role.value} rebuttal model call failed ({result}); substituted "
+                        "a labelled fixture rebuttal."
+                    )
+                    outcome.rebuttals.append(
+                        fixtures.build_fixture_rebuttal(role, opponent)
+                    )
+
+        quarantine_note = (
+            f"{quarantined_count} input(s) were quarantined as unverified, duplicated or "
+            "malicious and are deliberately absent from the evidence above."
+            if quarantined_count
+            else "No inputs were quarantined in this run."
+        )
+        thesis: Thesis | None = None
+        if self._llm is not None:
+            try:
+                thesis = await self._judge(
+                    company_name=company_name,
+                    ticker=ticker,
+                    benchmark=benchmark,
+                    horizon=horizon,
+                    reports=reports,
+                    rebuttals=outcome.rebuttals,
+                    evidence_block=evidence_block,
+                    quarantine_note=quarantine_note,
+                )
+            except LLMError as exc:
+                outcome.warnings.append(
+                    f"Judge model call failed ({exc}); substituted a labelled fixture thesis."
+                )
+        if thesis is None:
+            thesis = fixtures.build_fixture_thesis(
+                company_name=company_name,
+                ticker=ticker,
+                benchmark=benchmark,
+                horizon=horizon,
+                reports=reports,
+                evidence=evidence,
+                quarantined_count=quarantined_count,
+            )
+        thesis.supporting_claims = validator.validate_all(thesis.supporting_claims)
+        outcome.thesis = thesis
+        return outcome
+
+    async def _analyst(
+        self,
+        role: AgentRole,
+        *,
+        company_name: str,
+        ticker: str,
+        benchmark: str,
+        horizon: int,
+        evidence_block: str,
+    ) -> AgentReport:
+        assert self._llm is not None
+        payload = await self._llm.complete_json(
+            prompts.analyst_system_prompt(role),
+            prompts.analyst_user_prompt(
+                company_name=company_name,
+                ticker=ticker,
+                benchmark=benchmark,
+                horizon=horizon,
+                evidence_block=evidence_block,
+            ),
+        )
+        return AgentReport(
+            role=role,
+            claims=_parse_claims(payload.get("claims")),
+            arguments=_as_str_list(payload.get("arguments")),
+            counterarguments=_as_str_list(payload.get("counterarguments"), 4),
+            uncertainty=_as_str(payload.get("uncertainty"), 1200) or "not stated",
+            proposed_outlook=_as_str(payload.get("proposed_outlook"), 600) or "not stated",
+            mode=Mode.LIVE,
+            model_name=self._llm.name,
+        )
+
+    async def _rebuttal(
+        self, role: AgentRole, opponent_report: AgentReport, evidence_block: str
+    ) -> Rebuttal:
+        assert self._llm is not None
+        payload = await self._llm.complete_json(
+            prompts.rebuttal_system_prompt(role),
+            prompts.rebuttal_user_prompt(
+                opponent=opponent_report.role,
+                opponent_report=opponent_report,
+                evidence_block=evidence_block,
+            ),
+        )
+        return Rebuttal(
+            role=role,
+            responds_to=opponent_report.role,
+            points=_as_str_list(payload.get("points"), 4),
+            concessions=_as_str_list(payload.get("concessions"), 3),
+            mode=Mode.LIVE,
+        )
+
+    async def _judge(
+        self,
+        *,
+        company_name: str,
+        ticker: str,
+        benchmark: str,
+        horizon: int,
+        reports: list[AgentReport],
+        rebuttals: list[Rebuttal],
+        evidence_block: str,
+        quarantine_note: str,
+    ) -> Thesis:
+        assert self._llm is not None
+        rebuttal_lines = [
+            f"{r.role.value} to {r.responds_to.value}: {point}"
+            for r in rebuttals
+            for point in r.points
+        ]
+        payload = await self._llm.complete_json(
+            prompts.JUDGE_SYSTEM_PROMPT,
+            prompts.judge_user_prompt(
+                company_name=company_name,
+                ticker=ticker,
+                benchmark=benchmark,
+                horizon=horizon,
+                reports=reports,
+                rebuttal_lines=rebuttal_lines,
+                evidence_block=evidence_block,
+                quarantine_note=quarantine_note,
+            ),
+        )
+        return Thesis(
+            summary=_as_str(payload.get("summary"), 2000) or "not stated",
+            beginner_explanation=_as_str(payload.get("beginner_explanation"), 1500)
+            or "not stated",
+            key_disagreements=_as_str_list(payload.get("key_disagreements")),
+            uncertainty=_as_str(payload.get("uncertainty"), 1200) or "not stated",
+            supporting_claims=_parse_claims(payload.get("supporting_claims")),
+            outlook=_as_str(payload.get("outlook"), 600) or "not stated",
+            mode=Mode.LIVE,
+            model_name=self._llm.name,
+        )
+
+
+def _citation_warnings(reports: list[AgentReport]) -> list[str]:
+    warnings: list[str] = []
+    for report in reports:
+        rejected = [c for c in report.claims if c.validation_status.value != "supported"]
+        if rejected:
+            warnings.append(
+                f"{report.role.value} analyst: {len(rejected)} of {len(report.claims)} "
+                f"claims failed citation validation and are shown as rejected."
+            )
+    return warnings
