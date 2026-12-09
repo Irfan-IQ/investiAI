@@ -70,18 +70,30 @@ def allocate(
     min_probability: float = 0.50,
 ) -> tuple[dict[str, float], list[str]]:
     """Return (weights by ticker, notes). Weights sum to at most 1 - min_cash."""
+    if not all(math.isfinite(value) for value in (max_position, max_sector, min_cash, min_probability)):
+        raise ValueError("allocation constraints must be finite")
+    if not (0 < max_position <= 1 and 0 < max_sector <= 1 and 0 <= min_cash < 1 and 0 <= min_probability < 1):
+        raise ValueError("allocation constraints are outside their permitted ranges")
     notes: list[str] = []
     investable = max(0.0, 1.0 - min_cash)
 
     eligible: list[Candidate] = []
+    seen: set[str] = set()
     for candidate in candidates:
+        if candidate.ticker in seen:
+            notes.append(f"{candidate.ticker}: duplicate candidate excluded.")
+            continue
+        seen.add(candidate.ticker)
         if candidate.probability is None:
             notes.append(
                 f"{candidate.ticker}: excluded, no probability was available for it."
             )
             continue
-        if candidate.reference_price <= 0:
+        if not math.isfinite(candidate.reference_price) or candidate.reference_price <= 0:
             notes.append(f"{candidate.ticker}: excluded, no usable reference price.")
+            continue
+        if not math.isfinite(candidate.probability) or not 0 <= candidate.probability <= 1:
+            notes.append(f"{candidate.ticker}: excluded, probability is outside 0 to 1.")
             continue
         if candidate.probability <= min_probability:
             notes.append(

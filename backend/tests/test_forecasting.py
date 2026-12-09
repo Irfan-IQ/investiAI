@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from app.config import Settings
@@ -59,6 +60,12 @@ class TestLabelConstruction:
 
 
 class TestBrierScore:
+    def test_invalid_probabilities_are_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            brier_score(np.array([float("nan")]), np.array([1]))
+        with pytest.raises(ValueError):
+            brier_score(np.array([1.2]), np.array([1]))
+
     def test_perfect_prediction_scores_zero(self) -> None:
         assert brier_score(np.array([1.0, 0.0]), np.array([1, 0])) == 0.0
 

@@ -14,11 +14,11 @@ from typing import Any
 
 from app.config import Settings
 from app.schemas.agents import AgentReport, Rebuttal, Thesis
-from app.schemas.common import AgentRole, ClaimKind, Mode
+from app.schemas.common import AgentRole, ClaimKind, Mode, ValidationStatus
 from app.schemas.evidence import Claim, Evidence
 from app.schemas.research import MarketObservation
 from app.services.agents import fixtures, prompts
-from app.services.agents.llm import LLMClient, LLMError
+from app.services.agents.llm import LLMClient
 from app.services.evidence.validation import ClaimValidator
 
 ANALYST_ROLES: tuple[AgentRole, ...] = (AgentRole.BULL, AgentRole.BEAR, AgentRole.QUANT)
@@ -96,6 +96,7 @@ class DebateService:
         quarantined_count: int,
     ) -> DebateOutcome:
         outcome = DebateOutcome(mode=self.mode)
+        evidence = [item for item in evidence if item.is_trusted]
         validator = ClaimValidator(evidence)
         evidence_block = prompts.render_evidence(
             evidence, max_chars=self._settings.max_passage_chars
@@ -138,7 +139,7 @@ class DebateService:
                     reports.append(result)
                     continue
                 outcome.warnings.append(
-                    f"{role.value} analyst model call failed ({result}); substituted a "
+                    f"{role.value} analyst model call failed; substituted a "
                     "labelled fixture report."
                 )
                 reports.append(
@@ -151,9 +152,19 @@ class DebateService:
                 )
 
         for report in reports:
-            report.claims = validator.validate_all(report.claims)
+            validated = validator.validate_all(report.claims)
+            rejected = len(validated) - sum(
+                claim.validation_status == ValidationStatus.SUPPORTED for claim in validated
+            )
+            if rejected:
+                outcome.warnings.append(
+                    f"{report.role.value} analyst: {rejected} unsupported claim(s) omitted."
+                )
+            report.claims = [
+                claim for claim in validated
+                if claim.validation_status == ValidationStatus.SUPPORTED
+            ]
         outcome.reports = reports
-        outcome.warnings.extend(_citation_warnings(reports))
 
         by_role = {r.role: r for r in reports}
         if self._llm is None:
@@ -179,7 +190,7 @@ class DebateService:
                     outcome.rebuttals.append(result)
                 else:
                     outcome.warnings.append(
-                        f"{role.value} rebuttal model call failed ({result}); substituted "
+                        f"{role.value} rebuttal model call failed; substituted "
                         "a labelled fixture rebuttal."
                     )
                     outcome.rebuttals.append(
@@ -205,9 +216,9 @@ class DebateService:
                     evidence_block=evidence_block,
                     quarantine_note=quarantine_note,
                 )
-            except LLMError as exc:
+            except Exception:
                 outcome.warnings.append(
-                    f"Judge model call failed ({exc}); substituted a labelled fixture thesis."
+                    "Judge model call failed; substituted a labelled fixture thesis."
                 )
         if thesis is None:
             thesis = fixtures.build_fixture_thesis(
@@ -219,7 +230,20 @@ class DebateService:
                 evidence=evidence,
                 quarantined_count=quarantined_count,
             )
-        thesis.supporting_claims = validator.validate_all(thesis.supporting_claims)
+        validated = validator.validate_all(thesis.supporting_claims)
+        rejected = len(validated) - sum(
+            claim.validation_status == ValidationStatus.SUPPORTED for claim in validated
+        )
+        if rejected:
+            outcome.warnings.append(f"Judge: {rejected} unsupported claim(s) omitted.")
+        thesis.supporting_claims = [
+            claim for claim in validated
+            if claim.validation_status == ValidationStatus.SUPPORTED
+        ]
+        if any(report.mode == Mode.FIXTURE for report in reports) or any(
+            rebuttal.mode == Mode.FIXTURE for rebuttal in outcome.rebuttals
+        ) or thesis.mode == Mode.FIXTURE:
+            outcome.mode = Mode.FIXTURE
         outcome.thesis = thesis
         return outcome
 
@@ -234,7 +258,7 @@ class DebateService:
         evidence_block: str,
     ) -> AgentReport:
         assert self._llm is not None
-        payload = await self._llm.complete_json(
+        payload = await asyncio.wait_for(self._llm.complete_json(
             prompts.analyst_system_prompt(role),
             prompts.analyst_user_prompt(
                 company_name=company_name,
@@ -243,7 +267,7 @@ class DebateService:
                 horizon=horizon,
                 evidence_block=evidence_block,
             ),
-        )
+        ), timeout=self._settings.llm_timeout_seconds)
         return AgentReport(
             role=role,
             claims=_parse_claims(payload.get("claims")),
@@ -259,14 +283,14 @@ class DebateService:
         self, role: AgentRole, opponent_report: AgentReport, evidence_block: str
     ) -> Rebuttal:
         assert self._llm is not None
-        payload = await self._llm.complete_json(
+        payload = await asyncio.wait_for(self._llm.complete_json(
             prompts.rebuttal_system_prompt(role),
             prompts.rebuttal_user_prompt(
                 opponent=opponent_report.role,
                 opponent_report=opponent_report,
                 evidence_block=evidence_block,
             ),
-        )
+        ), timeout=self._settings.llm_timeout_seconds)
         return Rebuttal(
             role=role,
             responds_to=opponent_report.role,
@@ -293,7 +317,7 @@ class DebateService:
             for r in rebuttals
             for point in r.points
         ]
-        payload = await self._llm.complete_json(
+        payload = await asyncio.wait_for(self._llm.complete_json(
             prompts.JUDGE_SYSTEM_PROMPT,
             prompts.judge_user_prompt(
                 company_name=company_name,
@@ -305,7 +329,7 @@ class DebateService:
                 evidence_block=evidence_block,
                 quarantine_note=quarantine_note,
             ),
-        )
+        ), timeout=self._settings.llm_timeout_seconds)
         return Thesis(
             summary=_as_str(payload.get("summary"), 2000) or "not stated",
             beginner_explanation=_as_str(payload.get("beginner_explanation"), 1500)
@@ -317,15 +341,3 @@ class DebateService:
             mode=Mode.LIVE,
             model_name=self._llm.name,
         )
-
-
-def _citation_warnings(reports: list[AgentReport]) -> list[str]:
-    warnings: list[str] = []
-    for report in reports:
-        rejected = [c for c in report.claims if c.validation_status.value != "supported"]
-        if rejected:
-            warnings.append(
-                f"{report.role.value} analyst: {len(rejected)} of {len(report.claims)} "
-                f"claims failed citation validation and are shown as rejected."
-            )
-    return warnings

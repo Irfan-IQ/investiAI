@@ -7,6 +7,7 @@ reported under different names.
 
 from __future__ import annotations
 
+import math
 import pandas as pd
 
 from app.schemas.portfolio import Holding, StressResult, StressShock
@@ -22,6 +23,11 @@ def apply_stress(
     holdings: list[Holding], shock: StressShock, *, virtual_capital: float
 ) -> StressResult:
     """Weighted asset shock. Cash is unaffected; long-only book, so losses are linear."""
+    if not math.isfinite(virtual_capital) or virtual_capital <= 0:
+        raise ValueError("virtual capital must be positive and finite")
+    for move in [shock.market_shock, *shock.ticker_shocks.values()]:
+        if move is not None and (not math.isfinite(move) or move < -1):
+            raise ValueError("asset shock must be finite and at least -100%")
     per_holding: dict[str, float] = {}
     total_loss = 0.0
     for holding in holdings:
@@ -45,6 +51,9 @@ def max_drawdown(nav_series: pd.Series) -> float | None:
     """Peak-to-trough drawdown of a NAV path, as a negative-or-zero fraction."""
     if nav_series is None or len(nav_series) < 2:
         return None
+    numeric = pd.to_numeric(nav_series, errors="coerce")
+    if not numeric.notna().all() or not numeric.map(math.isfinite).all() or (numeric <= 0).any():
+        raise ValueError("NAV history must contain positive finite values")
     running_peak = nav_series.cummax()
     drawdowns = nav_series / running_peak - 1.0
     value = float(drawdowns.min())
@@ -59,10 +68,12 @@ def simulate_nav(
     This is hindsight on today's weights, not a live track record, and the caller must
     label it as simulated.
     """
-    usable = [t for t in weights if t in price_frame.columns]
-    if not usable or len(price_frame) < 2:
+    usable = list(weights)
+    if not usable or not set(usable).issubset(price_frame.columns) or len(price_frame) < 2:
         return None
     prices = price_frame[usable].dropna()
+    prices = prices.replace([float("inf"), float("-inf")], float("nan")).dropna()
+    prices = prices[(prices > 0).all(axis=1)]
     if len(prices) < 2:
         return None
     normalised = prices / prices.iloc[0]

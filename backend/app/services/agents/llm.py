@@ -7,8 +7,8 @@ the pipeline runs in explicitly labelled fixture mode instead of pretending to b
 
 from __future__ import annotations
 
+import asyncio
 import json
-import re
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -16,7 +16,8 @@ import httpx
 
 from app.config import Settings
 
-_JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+MAX_PROMPT_CHARS = 32_000
+MAX_RESPONSE_CHARS = 32_000
 
 
 class LLMError(RuntimeError):
@@ -24,16 +25,46 @@ class LLMError(RuntimeError):
 
 
 def _extract_json(text: str) -> dict[str, Any]:
-    match = _JSON_BLOCK_RE.search(text)
-    if not match:
+    if len(text) > MAX_RESPONSE_CHARS:
+        raise LLMError("model response exceeded size limit")
+    start = text.find("{")
+    if start < 0:
         raise LLMError("model response contained no JSON object")
     try:
-        parsed = json.loads(match.group(0))
+        parsed, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError as exc:
         raise LLMError(f"model returned malformed JSON: {exc}") from exc
     if not isinstance(parsed, dict):
         raise LLMError("model returned JSON that is not an object")
     return parsed
+
+
+async def _post_json(
+    url: str, *, payload: dict[str, Any], headers: dict[str, str], timeout: float
+) -> dict[str, Any]:
+    if len(str(payload.get("system", ""))) + sum(
+        len(str(message)) for message in payload.get("messages", [])
+    ) > MAX_PROMPT_CHARS:
+        raise LLMError("model prompt exceeded size limit")
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(2):
+            try:
+                response = await client.post(url, json=payload, headers=headers)
+                response.raise_for_status()
+                body = response.json()
+                if not isinstance(body, dict):
+                    raise LLMError("model provider returned an invalid response shape")
+                return body
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                if attempt:
+                    raise LLMError("model provider unavailable") from exc
+            except httpx.HTTPStatusError as exc:
+                if attempt or exc.response.status_code not in {429, 500, 502, 503, 504}:
+                    raise LLMError("model provider returned an error") from exc
+            except ValueError as exc:
+                raise LLMError("model provider returned invalid JSON") from exc
+            await asyncio.sleep(0.2)
+    raise LLMError("model provider unavailable")
 
 
 class LLMClient(ABC):
@@ -52,7 +83,7 @@ class AnthropicClient(LLMClient):
         self._key = settings.anthropic_api_key
         self._model = settings.anthropic_model
         self._timeout = settings.llm_timeout_seconds
-        self._max_tokens = settings.llm_max_output_tokens
+        self._max_tokens = min(settings.llm_max_output_tokens, 4096)
         self.name = f"anthropic:{settings.anthropic_model}"
 
     async def complete_json(self, system: str, user: str) -> dict[str, Any]:
@@ -67,17 +98,10 @@ class AnthropicClient(LLMClient):
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            try:
-                response = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    json=payload,
-                    headers=headers,
-                )
-                response.raise_for_status()
-            except httpx.HTTPError as exc:
-                raise LLMError(f"Anthropic request failed: {exc}") from exc
-        body = response.json()
+        body = await _post_json(
+            "https://api.anthropic.com/v1/messages",
+            payload=payload, headers=headers, timeout=self._timeout,
+        )
         blocks = [b.get("text", "") for b in body.get("content", []) if b.get("type") == "text"]
         return _extract_json("\n".join(blocks))
 
@@ -89,7 +113,7 @@ class OpenAIClient(LLMClient):
         self._key = settings.openai_api_key
         self._model = settings.openai_model
         self._timeout = settings.llm_timeout_seconds
-        self._max_tokens = settings.llm_max_output_tokens
+        self._max_tokens = min(settings.llm_max_output_tokens, 4096)
         self.name = f"openai:{settings.openai_model}"
 
     async def complete_json(self, system: str, user: str) -> dict[str, Any]:
@@ -106,17 +130,10 @@ class OpenAIClient(LLMClient):
             "Authorization": f"Bearer {self._key}",
             "content-type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
-            try:
-                response = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    json=payload,
-                    headers=headers,
-                )
-                response.raise_for_status()
-            except httpx.HTTPError as exc:
-                raise LLMError(f"OpenAI request failed: {exc}") from exc
-        body = response.json()
+        body = await _post_json(
+            "https://api.openai.com/v1/chat/completions",
+            payload=payload, headers=headers, timeout=self._timeout,
+        )
         choices = body.get("choices") or []
         if not choices:
             raise LLMError("OpenAI returned no choices")
