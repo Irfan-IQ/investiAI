@@ -1492,3 +1492,29 @@ html[data-theme="dark"] .debate-judge::after {
 @media (prefers-reduced-motion: reduce) {
   .debate-judge::after { animation: none; }
 }
+
+/* =================================================================================
+   Phase 8 — Paper portfolio polish
+   ================================================================================= */
+.portfolio-table--sticky thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #ffffff;
+  box-shadow: inset 0 -1px #e2d9f3;
+}
+html[data-theme="dark"] .portfolio-table--sticky thead th {
+  background: #1e1a37;
+  box-shadow: inset 0 -1px #342c5b;
+}
+
+/* Stress loss severity colouring. The bar default is lavender; these override it. */
+.portfolio-stress-result--ok .portfolio-loss-track i { background: linear-gradient(90deg, #22c08a, #087e5f); }
+.portfolio-stress-result--warn .portfolio-loss-track i { background: linear-gradient(90deg, #f3c160, #d99a2b); }
+.portfolio-stress-result--bad .portfolio-loss-track i { background: linear-gradient(90deg, #f0738e, #b12c55); }
+.portfolio-stress-result--ok .portfolio-stress-result__head span { color: #087e5f; }
+.portfolio-stress-result--warn .portfolio-stress-result__head span { color: #8a5a10; }
+.portfolio-stress-result--bad .portfolio-stress-result__head span { color: #a91f44; }
+html[data-theme="dark"] .portfolio-stress-result--ok .portfolio-stress-result__head span { color: #7cf0bf; }
+html[data-theme="dark"] .portfolio-stress-result--warn .portfolio-stress-result__head span { color: #ffd58a; }
+html[data-theme="dark"] .portfolio-stress-result--bad .portfolio-stress-result__head span { color: #ff9fb3; }
