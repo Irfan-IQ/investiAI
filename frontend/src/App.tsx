@@ -6,6 +6,8 @@ import { ApiError, api, isDemoMode } from "./services/api";
 import { ErrorBox, Spinner } from "./components/common";
 import { Drawer, GradientButton, Pill, SignalLine, Tooltip } from "./components/ui";
 import { CommandPalette } from "./components/CommandPalette";
+import { IntroSplash } from "./components/IntroSplash";
+import type { IntroMode } from "./components/IntroSplash";
 import type { Destination } from "./components/CommandPalette";
 import { QuarantineList } from "./components/evidence";
 import { ResearchDashboard } from "./pages/ResearchDashboard";
@@ -16,6 +18,10 @@ import { RejectedSources } from "./pages/RejectedSources";
 
 const Landing = lazy(() => import("./pages/Landing").then(module => ({ default: module.Landing })));
 const PaperPortfolio = lazy(() => import("./pages/PaperPortfolio").then(module => ({ default: module.PaperPortfolio })));
+function introMode(): IntroMode {
+  if (new URLSearchParams(window.location.search).get("intro") === "1") return "full";
+  try { return sessionStorage.getItem("investiai-intro-seen") === "1" ? "short" : "full"; } catch { return "full"; }
+}
 
 type Tab = "research" | "debate" | "shock" | "portfolio" | "explain" | "rejected";
 const NAV: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
@@ -65,6 +71,10 @@ export default function App() {
   const [rejectedOpen, setRejectedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [openingMode] = useState<IntroMode>(introMode);
+  const [introVisible, setIntroVisible] = useState(true);
+  const [landingReady, setLandingReady] = useState(false);
+  const [landingRevealing, setLandingRevealing] = useState(false);
   const reduce = useReducedMotion();
 
   useEffect(() => {
@@ -105,7 +115,7 @@ export default function App() {
   const navigate = (destination: Destination) => setTab(destination);
   const rejectedCount = run?.quarantined_items.length ?? 0;
   const metrics = run?.execution_metrics;
-  if (tab === "landing") return <><Suspense fallback={<div className="landing-loading" role="status"><SignalLine />Loading the research desk…</div>}><Landing companies={companies} demo={demo} onStart={() => setTab("research")} onShock={() => setTab("shock")} /></Suspense>{bootError ? <div className="landing-boot-error"><ErrorBox message={bootError} onRetry={() => void boot()} /></div> : null}<CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={navigate} onRun={() => void startRun()} /></>;
+  if (tab === "landing") return <><div className="intro-landing-viewport"><div className={introVisible ? landingRevealing ? "intro-landing intro-landing--revealing" : "intro-landing intro-landing--pending" : "intro-landing"}><Suspense fallback={<div className="landing-loading" role="status"><SignalLine />Loading the research desk…</div>}><Landing companies={companies} demo={demo} reveal={landingRevealing || !introVisible} onReady={() => setLandingReady(true)} onStart={() => setTab("research")} onShock={() => setTab("shock")} /></Suspense>{bootError ? <div className="landing-boot-error"><ErrorBox message={bootError} onRetry={() => void boot()} /></div> : null}</div></div>{introVisible ? <IntroSplash mode={openingMode} landingReady={landingReady} appReady={landingReady && !booting && !bootError} onReveal={() => setLandingRevealing(true)} onDone={() => setIntroVisible(false)} /> : null}<CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={navigate} onRun={() => void startRun()} /></>;
   return <div className="aurora-app">
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <motion.div className="ambient-orb ambient-orb--one" aria-hidden="true" animate={reduce ? undefined : { x: [0, 45, 0], y: [0, -32, 0] }} transition={{ duration: 36, repeat: Infinity, ease: "easeInOut" }} />
