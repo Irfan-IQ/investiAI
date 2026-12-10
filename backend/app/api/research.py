@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from asyncio import to_thread
 from app.repositories.base import ResearchRepository
 from app.services.research.pipeline import ResearchPipeline
@@ -23,18 +23,26 @@ router = APIRouter()
 
 @router.post("/research/runs", response_model=ResearchRun)
 async def create_run(payload: CreateRunRequest,
+                     request: Request,
                      pipeline: ResearchPipeline = Depends(get_pipeline),
                      repository: ResearchRepository = Depends(get_repository),
                      settings: Settings = Depends(get_settings)) -> ResearchRun:
-    if payload.gemini_api_key:
-        pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
+    key = f"research:{payload.ticker.upper()}"
+    refusal = request.app.state.research_limits.enter(key)
+    if refusal:
+        raise HTTPException(409 if refusal == "duplicate_research" else 429,
+                            detail={"code": refusal, "message": "Research request is already in progress or at capacity."})
     try:
+        if payload.gemini_api_key:
+            pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
         return await pipeline.run(payload.ticker, filing_urls=payload.filing_urls)
     except UnknownCompanyError as exc:
         raise HTTPException(
             status_code=400,
             detail={"code": "unknown_company", "message": str(exc)},
         ) from exc
+    finally:
+        request.app.state.research_limits.leave(key)
 
 
 @router.get("/research/runs", response_model=list[ResearchRun])
@@ -94,6 +102,7 @@ def get_research_audit(run_id: str, repository: ResearchRepository = Depends(get
 
 @router.post("/research/runs/{run_id}/shock", response_model=ShockResponse)
 async def inject_shock(run_id: str, payload: ShockRequest,
+                       request: Request,
                        repository: ResearchRepository = Depends(get_repository),
                        pipeline: ResearchPipeline = Depends(get_pipeline),
                        settings: Settings = Depends(get_settings),
@@ -131,9 +140,17 @@ async def inject_shock(run_id: str, payload: ShockRequest,
         source_url=payload.source_url,
         event_type=payload.event_type,
     )
-    if payload.gemini_api_key:
-        pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
-    run, diff = await pipeline.rerun_with_feed_item(previous, item)
+    key = f"shock:{run_id}"
+    refusal = request.app.state.research_limits.enter(key)
+    if refusal:
+        raise HTTPException(409 if refusal == "duplicate_research" else 429,
+                            detail={"code": refusal, "message": "Research request is already in progress or at capacity."})
+    try:
+        if payload.gemini_api_key:
+            pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
+        run, diff = await pipeline.rerun_with_feed_item(previous, item)
+    finally:
+        request.app.state.research_limits.leave(key)
     reassessment = None
     if prior_portfolio is not None:
         origin = f"feeditem::{item.id}"

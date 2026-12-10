@@ -37,12 +37,20 @@ def _is_public_ip(raw: str) -> bool:
 
 
 def assert_safe_url(url: str) -> str:
+    if len(url) > 2048:
+        raise UnsafeUrlError("URL exceeds length limit")
     parsed = urlparse(url)
     if parsed.scheme.lower() not in ALLOWED_SCHEMES:
         raise UnsafeUrlError(f"scheme '{parsed.scheme}' is not allowed")
     host = parsed.hostname
     if not host:
         raise UnsafeUrlError("URL has no host")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise UnsafeUrlError("invalid URL port") from exc
+    if parsed.username or parsed.password or port not in (None, 80, 443):
+        raise UnsafeUrlError("URL credentials or nonstandard port are not allowed")
     lowered = host.lower()
     if lowered == "localhost" or lowered.endswith(BLOCKED_HOST_SUFFIXES):
         raise UnsafeUrlError(f"host '{host}' is not a public address")
@@ -67,6 +75,7 @@ def fetch_bytes(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str, 
     with httpx.Client(
         timeout=timeout,
         follow_redirects=False,
+        trust_env=False,
         headers={"User-Agent": "PromptWavesResearchDesk/0.1"},
     ) as client:
         current = url
@@ -76,7 +85,13 @@ def fetch_bytes(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str, 
                     location = response.headers.get("location")
                     if not location:
                         raise UnsafeUrlError("redirect without a location header")
-                    current = assert_safe_url(str(response.url.join(location)))
+                    next_url = assert_safe_url(str(response.url.join(location)))
+                    old_host = (urlparse(current).hostname or "").lower()
+                    new_host = (urlparse(next_url).hostname or "").lower()
+                    if not (new_host == old_host or new_host.endswith("." + old_host)
+                            or old_host.endswith("." + new_host)):
+                        raise UnsafeUrlError("cross-domain redirect is not allowed")
+                    current = next_url
                     continue
                 response.raise_for_status()
                 declared = response.headers.get("content-length")

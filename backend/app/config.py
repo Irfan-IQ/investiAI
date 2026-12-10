@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.schemas.research import CompanyInfo
@@ -31,7 +31,9 @@ TRUSTED_NEWS_DOMAINS: frozenset[str] = frozenset(
         "tcs.com",
         "infosys.com",
         "hdfcbank.com",
+        "hdfc.bank.in",
         "relianceindustries.com",
+        "ril.com",
         "sunpharma.com",
     }
 )
@@ -82,6 +84,7 @@ class Settings(BaseSettings):
 
     mongodb_uri: SecretStr | None = None
     mongodb_database: str = "investiai"
+    app_environment: str = "development"
 
     app_name: str = "PromptWaves Research Desk"
     benchmark_ticker: str = "^NSEI"
@@ -91,9 +94,9 @@ class Settings(BaseSettings):
 
     # LLM provider. Absent key => explicitly labelled fixture mode.
     llm_provider: str = "anthropic"
-    anthropic_api_key: str | None = None
+    anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-sonnet-5-5"
-    openai_api_key: str | None = None
+    openai_api_key: SecretStr | None = None
     openai_model: str = "gpt-4o-mini"
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
@@ -106,6 +109,14 @@ class Settings(BaseSettings):
     max_passage_chars: int = 1200
     max_feed_item_chars: int = 8000
     http_max_response_bytes: int = 2_000_000
+    filing_discovery_enabled: bool = True
+    filing_discovery_max_documents: int = Field(default=2, ge=1, le=5)
+
+    # Per-process safeguards. Use one worker unless a shared gateway enforces global quotas.
+    api_rate_limit_per_minute: int = Field(default=600, ge=1)
+    max_concurrent_research: int = Field(default=2, ge=1)
+    llm_max_requests_per_run: int = Field(default=7, ge=1)
+    llm_max_requests_per_hour: int = Field(default=100, ge=1)
 
     virtual_capital: float = 100_000.0
 

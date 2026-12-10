@@ -126,8 +126,12 @@ def test_graph_impact_and_audit_routes(settings, repository) -> None:
     })
     client = TestClient(app)
     run = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
+    assert {"dependency_graph", "confidence", "execution_metrics", "audit_events"} <= run.keys()
+    assert run["confidence"]["assessment"]
+    assert run["execution_metrics"]["elapsed_ms"] >= 0
     graph = client.get(f"/api/research/runs/{run['id']}/graph").json()
     assert graph["claims"]
+    assert {"passage", "locator", "content_hash", "source_url"} <= graph["claims"][0]["sources"][0].keys()
     cited_id = graph["claims"][0]["sources"][0]["evidence_id"]
     impact = client.get(f"/api/research/runs/{run['id']}/impact/{cited_id}").json()
     assert graph["claims"][0]["claim_id"] in impact["claim_ids"]

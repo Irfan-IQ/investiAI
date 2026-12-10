@@ -20,6 +20,8 @@ from app.schemas.evidence import Claim, Evidence
 from app.schemas.research import MarketObservation
 from app.services.agents import fixtures, prompts
 from app.services.agents.llm import LLMClient
+from app.services.agents.llm import LLMError
+from app.services.limits import LLMRequestBudget
 from app.services.evidence.validation import ClaimValidator
 
 ANALYST_ROLES: tuple[AgentRole, ...] = (AgentRole.BULL, AgentRole.BEAR, AgentRole.QUANT)
@@ -81,14 +83,19 @@ def _parse_claims(value: Any) -> list[Claim]:
 class DebateService:
     """Runs the analyst debate, live if a credential exists, otherwise with fixtures."""
 
-    def __init__(self, settings: Settings, llm: LLMClient | None) -> None:
+    def __init__(self, settings: Settings, llm: LLMClient | None, budget: LLMRequestBudget | None = None) -> None:
         self._settings = settings
         self._llm = llm
+        self._budget = budget
         self._request_count = 0
         self._estimated_tokens = 0
 
     async def _complete_json(self, system: str, user: str) -> dict[str, Any]:
         assert self._llm is not None
+        if self._request_count >= self._settings.llm_max_requests_per_run:
+            raise LLMError("per-run model request budget exhausted")
+        if self._budget is not None and not self._budget.reserve():
+            raise LLMError("hourly model request budget exhausted")
         self._request_count += 1
         self._estimated_tokens += (len(system) + len(user) + 3) // 4
         result = await self._llm.complete_json(system, user)

@@ -209,6 +209,14 @@ class ResearchPipeline:
 
         documents = await self._fetch_news(run, company)
         urls = [*company.filing_urls, *(filing_urls or [])]
+        if not urls and self._filings is not None and self._settings.filing_discovery_enabled:
+            try:
+                urls = await asyncio.to_thread(self._filings.discover, company.ticker)
+            except FilingProviderError as exc:
+                run.warnings.append(f"Official filing discovery unavailable: {exc}")
+            if not urls:
+                run.warnings.append("No inspectable official filing was discovered; no filing citation was created.")
+                run.stages.append(_stage("filings", "failed", "no official filing discovered"))
         if urls:
             documents.extend(await self._fetch_filings(run, company, urls))
         verification_started = utc_now()

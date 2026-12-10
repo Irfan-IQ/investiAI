@@ -364,8 +364,10 @@ Coverage maps to the acceptance criteria:
 
 These are real and we would rather state them than paper over them.
 
-- **Filings require known URLs.** PDF/HTML extraction is implemented, but automatic
-  NSE/BSE filing discovery is absent. Many runs therefore rely on price and news only.
+- **Filings are discovered from official company investor pages.** The backend follows
+  a bounded set of links to PDF filings for the five supported companies. Explicit
+  filing URLs remain supported. Site changes, blocked requests, missing PDFs or
+  scanned image PDFs yield a visible failed filing stage and no invented citation.
 - **Prices are end-of-day and delayed.** Nothing here is a real-time quote.
 - **News is headline plus RSS summary.** Full article bodies are not retrieved, so a claim
   is only ever supported to headline depth.
@@ -375,8 +377,9 @@ These are real and we would rather state them than paper over them.
   effective sample smaller than the row count suggests.
 - **Scenario magnitudes are declared assumptions**, not fitted effect sizes. They are
   labelled as such in the API and the UI.
-- Set `MONGODB_URI` and optionally `MONGODB_DATABASE` for MongoDB Atlas. With no URI
-  or a connection failure during initialisation, storage is process-local. Check
+- Set `MONGODB_URI` and optionally `MONGODB_DATABASE` for MongoDB Atlas. In development,
+  no URI or a connection failure uses process-local storage. In production, a configured
+  but unavailable MongoDB fails the health check. Check
   `/api/health` for the active backend and durability before starting a run.
 - **Injection detection is pattern-based** and will not catch every phrasing. The
   structural controls described above are what the system actually relies on.
@@ -384,10 +387,40 @@ These are real and we would rather state them than paper over them.
 - **Single-company portfolios in the demo.** The API accepts multiple `run_ids` and the
   allocator handles multi-name and multi-sector books (tested), but the walkthrough
   analyses one company at a time.
-- **No authentication.** Intended to run locally for judging.
+- **No authentication.** Put the API behind a trusted gateway before public exposure.
+  In-process rate and LLM quotas are per worker and reset on restart; one worker is
+  configured in the supplied container. An external gateway is needed for shared
+  multi-instance quotas and trusted client IP handling.
 
 ## Remaining work
 
-1. Discover current filings from an exchange API, subject to source terms and provider reliability.
+1. Validate filing discovery and retrieval against current official sites in the deployment region.
 2. Strengthen the forecast: cross-sectional features and a walk-forward evaluation, so a
    conditional model can earn a `backtested` calibration status honestly.
+
+## Backend deployment
+
+Build `backend/Dockerfile` from the `backend` directory. It runs one Uvicorn worker
+as a non-root user and checks `GET /api/health`. For example:
+
+```bash
+docker build -t investiai-api ./backend
+docker run --rm -p 8000:8000 --env-file backend/.env investiai-api
+```
+
+Set `APP_ENVIRONMENT=production`, `MONGODB_URI`, `MONGODB_DATABASE` and
+`CORS_ORIGINS` (a JSON array of exact HTTPS frontend origins). Supply any hosted LLM
+key as a server environment variable; the optional Gemini request key remains in a
+`SecretStr` request field and is excluded from responses and stored runs. Use HTTPS
+between browser and API, redact request bodies at the reverse proxy, and do not put
+keys in URLs, access logs or frontend build variables. Set the API rate, concurrent
+research and LLM budgets from `.env.example` to match provider quotas. The default
+localhost CORS regex is disabled when `APP_ENVIRONMENT=production`.
+
+`GET /api/health` reports model fixture/live mode and storage durability. The
+container health check must fail if a configured production MongoDB is unreachable.
+Deploy behind a gateway with request body limits and a shared rate limit if running
+multiple replicas. The built-in URL fetcher checks public DNS answers, restricts
+ports and redirects, and caps downloaded bytes; an egress firewall or proxy is still
+recommended to close DNS rebinding and network policy gaps. Do not claim the backend
+is live-provider validated until external source and LLM smoke tests run.

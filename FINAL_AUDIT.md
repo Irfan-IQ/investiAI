@@ -8,7 +8,7 @@ Reviewed `AGENTS.md`, `README.md`, the local `PromptWaves_Build_Plan.pdf`, recen
 
 | Requirement | Status and evidence |
 | --- | --- |
-| Current Indian company research from prices, news, filings and sentiment | **Partial.** Timestamped adjusted NSE/NIFTY history and attributed news are wired. Deterministic sentiment uses verified documents. HTML/PDF filings can be fetched from explicit allowlisted URLs, but automatic filing discovery is absent. Live providers were not retested in this pass. |
+| Current Indian company research from prices, news, filings and sentiment | **Implemented in code; live validation pending.** Timestamped adjusted NSE/NIFTY history and attributed news are wired. Deterministic sentiment uses verified documents. HTML/PDF filings are discovered from official investor pages for the five supported companies or fetched from explicit URLs. Missing or inaccessible documents produce no citation. Live providers were not retested in this pass. |
 | Three independent analysts, rebuttal and separate Judge | **Implemented in code.** Bull, Bear and Quant run independently, then one rebuttal round and a Judge. Fixture mode is labelled. Hosted-model behavior still requires a credentialed test. |
 | Directional probability with benchmark and horizon | **Implemented.** The forecast states direction, probability, NIFTY 50 benchmark, 20-session horizon, method, holdout diagnostics and limitations. Insufficient data returns unavailable. The historical base rate is not called calibrated. |
 | Every factual claim traceable to real supporting evidence | **Implemented with limits.** Supported claims retain source IDs and passages; unknown IDs, unsupported numeric statements and mismatched passages are rejected. The new graph exposes claim-to-passage links. Lexical support checks are not a semantic proof of truth. |
@@ -49,16 +49,17 @@ The frontend TypeScript contracts and API client mirror these fields. Existing v
 
 Command: `cd backend && ..\.venv\Scripts\python.exe -m pytest -p no:cacheprovider -m "not live" -q --tb=short`.
 
-The final integration run passed **193 offline tests**, deselected **6 live-provider tests**, and reported one Starlette deprecation warning. `npm.cmd run build` passed after the explicit direction field and frontend contract updates. `git diff --check` passed. No paid model endpoint was called.
+The prior integration run passed **193 offline tests**, deselected **6 live-provider tests**, and reported one Starlette deprecation warning. The release run below supersedes that count. `npm.cmd run build` passed in the prior integration pass; no UI code was changed in this release pass. No paid model endpoint was called.
 
 ## 6. Remaining bugs and limitations
 
-- Exchange/company filing **discovery** is not automatic; explicit URLs are required. RSS news is headline/summary depth, and adjusted prices are delayed.
+- Official company filing discovery is automatic for the five supported tickers and bounded to two documents, with a one-hop investor-page traversal. Website redesigns, PDF names without filing terms, blocked access, scanned PDFs, and provider outages can yield no filing. RSS news is headline/summary depth, and adjusted prices are delayed.
 - Evidence verification and sentiment are deterministic heuristics. The dependency graph cannot prove semantic causality; the impact endpoint is read-only and does not mutate historical source truth.
 - One chronological holdout and overlapping outcome windows limit calibration claims. Scenario shifts are declared hypothetical assumptions and never feed portfolio weights.
 - Selective reuse only avoids the debate; fresh provider fetch, verification and statistical forecast computation still occur. Cache hits are never guaranteed when provider content or market observations change.
 - Per-run token counts are estimates from characters, not provider billing. Request counts count application model calls, not provider retries.
-- In-memory persistence is non-durable. MongoDB Atlas durability requires a valid `MONGODB_URI` and connectivity. Remote deployment needs HTTPS, reliable provider access and careful handling of user-entered Gemini keys; the app has no authentication.
+- In-memory persistence is non-durable. MongoDB Atlas durability requires a valid `MONGODB_URI` and connectivity; configured production MongoDB failure makes the health check fail. Remote deployment needs HTTPS, reliable provider access and careful handling of user-entered Gemini keys; the app has no authentication.
+- API, concurrent research and model budgets are in-process. A one-worker container is supplied; multi-instance deployments need a shared gateway quota. Client identity is the transport peer, not untrusted forwarded headers. DNS is checked before external fetching but an egress firewall is needed to close DNS rebinding gaps.
 
 ## 7. Tests requiring live LLM API access
 
@@ -70,7 +71,17 @@ With a hosted model, one fresh research run makes **7 application model calls** 
 
 ## 9. Deployment readiness
 
-The offline backend and frontend build gates pass. A deployed URL, demo video, screenshots, live provider checks, live LLM checks and configured durable storage are **not verified in this audit**. Do not represent the service as production-ready or real-time. Deployment/push was not performed.
+The offline backend gate passes and a backend container recipe, health check, CORS environment switch and deployment instructions are prepared. A deployed URL, demo video, screenshots, live filing/market/news checks, live LLM checks, container build, and configured durable storage are **not verified in this audit**. Deployment/push was not performed.
+
+## 11. Backend release freeze (10 December 2026)
+
+- Added official filing index discovery for TCS, Infosys, Reliance, HDFC Bank and Sun Pharma. It follows at most two official investor-page hops and retrieves at most two qualifying PDFs; explicit request URLs still take precedence. Discovery URLs are starting points only; only fetched, extracted document text can become evidence.
+- Added configurable per-client API rate limiting, per-process concurrent research admission and duplicate in-flight rejection, plus per-run and hourly model-call budgets. Budget exhaustion uses labelled fixture fallback through the existing debate path. Model HTTP retry count remains at most two attempts per application call.
+- Converted all server LLM keys to `SecretStr`, retained request-scoped Gemini keys without persistence, disabled localhost CORS in production, required MongoDB for production health, and tightened URL length, port, credential and redirect handling. Standard API error envelopes are preserved.
+- Verified that run responses expose `dependency_graph`, `confidence`, `execution_metrics` and `audit_events`; graph, impact and audit routes are covered by offline tests. Shock responses expose `counterfactual` and optional `portfolio_reassessment` with both portfolio snapshots, holdings, sector exposure, cash, constraints, risk metrics and stress results.
+- Final command: `cd backend && ..\.venv\Scripts\python.exe -m pytest -p no:cacheprovider -m "not live" -q --tb=short`. **201 passed, 6 live-provider tests deselected, 1 Starlette deprecation warning.** `npm.cmd run build` passed. `git diff --check` passed with only line-ending notices. No paid LLM call was made.
+
+**Release limitations:** Filing discovery has offline mock coverage, not a confirmed live retrieval for every company. Production needs current source-site checks, Atlas connectivity, TLS, a gateway for public use, and a live model smoke test with a credential. The Docker image was not built because Docker is not installed in this environment. No frontend styling or architecture was changed.
 
 ## 10. Judge demonstration sequence
 

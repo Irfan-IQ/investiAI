@@ -19,6 +19,7 @@ from app.services.ingestion.market_data import MarketDataService
 from app.services.ingestion.news import NewsService
 from app.services.portfolio.engine import PortfolioService
 from app.services.research.pipeline import ResearchPipeline
+from app.services.limits import LLMRequestBudget
 
 
 _repository_lock = Lock()
@@ -38,15 +39,24 @@ def _configured_repository() -> ResearchRepository:
         try:
             return MongoRepository(settings.mongodb_uri.get_secret_value(), settings.mongodb_database)
         except PyMongoError:
+            if settings.app_environment == "production":
+                raise
             fallback = InMemoryResearchRepository()
             fallback.backend_name = "in-memory (configured MongoDB unavailable; not durable)"
             return fallback
+    if settings.app_environment == "production":
+        raise RuntimeError("MONGODB_URI is required in production")
     return InMemoryResearchRepository()
 
 
 @lru_cache
 def get_portfolio_service() -> PortfolioService:
     return PortfolioService(get_settings())
+
+
+@lru_cache
+def get_llm_budget() -> LLMRequestBudget:
+    return LLMRequestBudget(get_settings().llm_max_requests_per_hour)
 
 
 def get_pipeline(
@@ -67,6 +77,6 @@ def make_pipeline(settings: Settings, repository: ResearchRepository, llm: LLMCl
         news=NewsService(settings),
         filings=FilingService(settings, company_domains=company_domains),
         verifier=VerificationService(settings),
-        debate=DebateService(settings, llm),
+        debate=DebateService(settings, llm, get_llm_budget()),
         forecaster=ForecastService(settings),
     )

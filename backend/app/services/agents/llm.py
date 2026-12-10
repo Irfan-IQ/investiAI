@@ -80,7 +80,7 @@ class AnthropicClient(LLMClient):
     def __init__(self, settings: Settings) -> None:
         if not settings.anthropic_api_key:
             raise LLMError("ANTHROPIC_API_KEY is not configured")
-        self._key = settings.anthropic_api_key
+        self._key = settings.anthropic_api_key.get_secret_value()
         self._model = settings.anthropic_model
         self._timeout = settings.llm_timeout_seconds
         self._max_tokens = min(settings.llm_max_output_tokens, 4096)
@@ -110,7 +110,7 @@ class OpenAIClient(LLMClient):
     def __init__(self, settings: Settings) -> None:
         if not settings.openai_api_key:
             raise LLMError("OPENAI_API_KEY is not configured")
-        self._key = settings.openai_api_key
+        self._key = settings.openai_api_key.get_secret_value()
         self._model = settings.openai_model
         self._timeout = settings.llm_timeout_seconds
         self._max_tokens = min(settings.llm_max_output_tokens, 4096)
