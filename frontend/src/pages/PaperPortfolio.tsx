@@ -1,346 +1,50 @@
 import { useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { AlertTriangle, ArrowUpRight, ChartPie, ShieldCheck, Wallet } from "lucide-react";
+import { CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import type { Portfolio, ResearchRun } from "../types/contracts";
 import { ApiError, api } from "../services/api";
-import {
-  Card,
-  EmptyState,
-  ErrorBox,
-  Spinner,
-  TableWrap,
-  formatCurrency,
-  formatPercent,
-  formatTimestamp,
-} from "../components/common";
+import { EmptyState, ErrorBox, Spinner, TableWrap, formatCurrency, formatPercent, formatTimestamp } from "../components/common";
+import { GlassCard, GradientButton, Pill, StatCount, Tooltip } from "../components/ui";
 
-interface Props {
-  runs: ResearchRun[];
-  portfolio: Portfolio | null;
-  onPortfolioUpdated: (portfolio: Portfolio) => void;
+interface Props { runs: ResearchRun[]; portfolio: Portfolio | null; onPortfolioUpdated: (portfolio: Portfolio) => void; onOpenRun?: (run: ResearchRun) => void }
+const EXTRA_SHOCKS = [{ label: "Sector selloff 15%", market_shock: -0.15 }, { label: "Severe drawdown 30%", market_shock: -0.3 }];
+const COLORS = ["#7654db", "#48bdd0", "#25a581", "#d4a443", "#d36c98", "#ced5e3"];
+const pct = (value: number | null | undefined, digits = 1) => value == null ? "unavailable" : formatPercent(value, digits);
+function Limit({ label, value, limit, direction = "max" }: { label: string; value: number | null; limit: number; direction?: "max" | "min" }) {
+  const bad = value != null && (direction === "max" ? value > limit + 1e-9 : value < limit - 1e-9);
+  const near = value != null && !bad && (direction === "max" ? value > limit * .85 : value < limit * 1.15);
+  return <div className={`portfolio-limit ${bad ? "portfolio-limit--bad" : near ? "portfolio-limit--near" : ""}`}><div><strong>{label}</strong><span>{pct(value)} / {direction === "max" ? "max" : "min"} {pct(limit)}</span></div><div className="portfolio-limit__track" role="img" aria-label={`${label}: ${pct(value)}; ${direction} ${pct(limit)}`}><motion.i initial={{ scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} style={{ width: `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%` }} /><b style={{ left: `${Math.min(100, Math.max(0, limit * 100))}%` }} /></div></div>;
 }
-
-const EXTRA_SHOCKS = [
-  { label: "Sector selloff 15%", market_shock: -0.15 },
-  { label: "Severe drawdown 30%", market_shock: -0.3 },
-];
-
-export function PaperPortfolio({ runs, portfolio, onPortfolioUpdated }: Props) {
+export function PaperPortfolio({ runs, portfolio, onPortfolioUpdated, onOpenRun }: Props) {
   const [selectedRuns, setSelectedRuns] = useState<string[]>([]);
   const [capital, setCapital] = useState(100000);
   const [threshold, setThreshold] = useState(50);
+  const [marketShock, setMarketShock] = useState(-10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const usableRuns = runs.filter((run) => run.observation !== null);
-
-  function toggle(runId: string) {
-    setSelectedRuns((current) =>
-      current.includes(runId)
-        ? current.filter((id) => id !== runId)
-        : [...current, runId],
-    );
-  }
-
-  async function build() {
-    if (!selectedRuns.length) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onPortfolioUpdated(
-        await api.buildPortfolio(selectedRuns, capital, {
-          max_position_weight: 0.2,
-          max_sector_weight: 0.35,
-          min_cash_weight: 0.1,
-          drawdown_intervention: 0.1,
-          long_only: true,
-          min_probability: threshold / 100,
-        }),
-      );
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Portfolio build failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function stress() {
-    if (!portfolio) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onPortfolioUpdated(await api.stressPortfolio(portfolio.id, EXTRA_SHOCKS));
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Stress test failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function monitor() {
-    if (!portfolio) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onPortfolioUpdated(await api.monitorPortfolio(portfolio.id));
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Paper NAV monitoring failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (!usableRuns.length) {
-    return (
-      <EmptyState
-        title="No research runs available."
-        hint="Run research on one or more companies first. The portfolio allocates from forecast probabilities."
-      />
-    );
-  }
-
-  return (
-    <div className="stack">
-      <Card title="Build a paper portfolio">
-        <p className="muted small">
-          Allocation is deterministic: weight follows each forecast's edge over the
-          inclusion threshold, then position, sector and cash limits are enforced in code.
-          No language model touches these numbers. Paper only, no broker.
-        </p>
-        <fieldset className="run-picker">
-          <legend>Include research runs</legend>
-          {usableRuns.map((run) => (
-            <label key={run.id} className="run-picker__item">
-              <input
-                type="checkbox"
-                checked={selectedRuns.includes(run.id)}
-                onChange={() => toggle(run.id)}
-              />
-              <span>
-                {run.company_name ?? run.ticker} · {run.ticker} ·{" "}
-                {run.forecast?.probability !== null && run.forecast?.probability !== undefined
-                  ? formatPercent(run.forecast.probability, 1)
-                  : "no probability"}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <div className="controls">
-          <label htmlFor="capital">Virtual capital (₹)</label>
-          <input
-            id="capital"
-            type="number"
-            min={1000}
-            step={1000}
-            value={capital}
-            onChange={(event) => setCapital(Number(event.target.value))}
-          />
-          <label htmlFor="threshold">Inclusion threshold (%)</label>
-          <input
-            id="threshold"
-            type="number"
-            min={1}
-            max={99}
-            step={1}
-            value={threshold}
-            onChange={(event) => setThreshold(Number(event.target.value))}
-          />
-          <button
-            type="button"
-            className="btn"
-            onClick={build}
-            disabled={busy || !selectedRuns.length}
-          >
-            {busy ? "Building…" : "Build portfolio"}
-          </button>
-        </div>
-        <p className="muted small">
-          A name is held only if its modelled probability of beating the benchmark exceeds
-          the threshold. The default is 50%: a long-only book tracked against the index
-          should not hold something it expects to underperform. Lowering it is allowed and
-          is reported in the construction notes.
-        </p>
-      </Card>
-
-      {busy ? <Spinner label="Applying constraints and stress tests…" /> : null}
-      {error ? <ErrorBox message={error} /> : null}
-
-      {portfolio ? (
-        <>
-          <Card title="Risk metrics">
-            <button type="button" className="btn btn--small" onClick={monitor} disabled={busy}>
-              Check later market close
-            </button>
-            <div className="metric-row">
-              <div className="metric">
-                <span className="metric__label">Invested</span>
-                <span className="metric__value">
-                  {formatPercent(portfolio.risk_metrics.gross_exposure, 1)}
-                </span>
-              </div>
-              <div className="metric">
-                <span className="metric__label">Cash</span>
-                <span className="metric__value">
-                  {formatPercent(portfolio.risk_metrics.cash_weight, 1)}
-                </span>
-              </div>
-              <div className="metric">
-                <span className="metric__label">Largest position</span>
-                <span className="metric__value">
-                  {formatPercent(portfolio.risk_metrics.largest_position_weight, 1)}
-                </span>
-              </div>
-              <div className="metric">
-                <span className="metric__label">Largest sector</span>
-                <span className="metric__value">
-                  {formatPercent(portfolio.risk_metrics.largest_sector_weight, 1)}
-                </span>
-              </div>
-              <div className="metric">
-                <span className="metric__label">Concentration (HHI)</span>
-                <span className="metric__value">
-                  {portfolio.risk_metrics.concentration_hhi.toFixed(3)}
-                </span>
-              </div>
-            </div>
-            <dl className="evidence__meta">
-              <div>
-                <dt>Observed drawdown</dt>
-                <dd>
-                  {portfolio.risk_metrics.observed_drawdown === null
-                    ? "none: no later paper marks"
-                    : formatPercent(portfolio.risk_metrics.observed_drawdown, 1)}
-                </dd>
-              </div>
-              <div>
-                <dt>Simulated drawdown</dt>
-                <dd>{formatPercent(portfolio.risk_metrics.simulated_drawdown, 1)}</dd>
-              </div>
-            </dl>
-            {portfolio.risk_metrics.simulated_drawdown_note ? (
-              <p className="muted small">{portfolio.risk_metrics.simulated_drawdown_note}</p>
-            ) : null}
-            {portfolio.risk_metrics.observed_drawdown_note ? (
-              <p className="muted small">{portfolio.risk_metrics.observed_drawdown_note}</p>
-            ) : null}
-            {portfolio.violations.length ? (
-              <div className="notice notice--warn">
-                <strong>Constraint findings</strong>
-                <ul className="reasons">
-                  {portfolio.violations.map((violation) => (
-                    <li key={violation.constraint + violation.detail}>
-                      [{violation.severity}] {violation.constraint}: {violation.detail}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : (
-              <p className="muted small">
-                All position, sector, cash and long-only constraints are satisfied.
-              </p>
-            )}
-          </Card>
-
-          <Card title="Holdings">
-            {portfolio.holdings.length ? (
-              <TableWrap label="Portfolio holdings, scrollable">
-                <table className="table">
-                  <caption className="sr-only">
-                    Paper portfolio holdings with weight, value, share count, reference
-                    price and modelled probability.
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Ticker</th>
-                      <th scope="col">Sector</th>
-                      <th scope="col">Weight</th>
-                      <th scope="col">Value</th>
-                      <th scope="col">Shares</th>
-                      <th scope="col">Ref price</th>
-                      <th scope="col">Probability</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {portfolio.holdings.map((holding) => (
-                      <tr key={holding.ticker}>
-                        <th scope="row">{holding.ticker}</th>
-                        <td>{holding.sector}</td>
-                        <td>{formatPercent(holding.weight, 2)}</td>
-                        <td>{formatCurrency(holding.value)}</td>
-                        <td>{holding.shares}</td>
-                        <td>{formatCurrency(holding.reference_price)}</td>
-                        <td>{formatPercent(holding.probability, 1)}</td>
-                      </tr>
-                    ))}
-                    <tr>
-                      <th scope="row">Cash</th>
-                      <td>—</td>
-                      <td>{formatPercent(portfolio.risk_metrics.cash_weight, 2)}</td>
-                      <td>{formatCurrency(portfolio.cash)}</td>
-                      <td>—</td>
-                      <td>—</td>
-                      <td>—</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </TableWrap>
-            ) : (
-              <p>
-                No holding met the inclusion rule, so the portfolio is fully in cash. That
-                is a result, not a failure.
-              </p>
-            )}
-            <p className="muted small">
-              Capital {formatCurrency(portfolio.virtual_capital)} · as of{" "}
-              {formatTimestamp(portfolio.as_of)}
-            </p>
-          </Card>
-
-          <Card
-            title="Stress tests"
-            action={
-              <button type="button" className="btn btn--small" onClick={stress} disabled={busy}>
-                Run extra shocks
-              </button>
-            }
-          >
-            <TableWrap label="Stress test results, scrollable">
-              <table className="table">
-                <caption className="sr-only">
-                  Hypothetical loss under each stress scenario, in rupees and as a share
-                  of capital.
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Scenario</th>
-                    <th scope="col">Hypothetical loss</th>
-                    <th scope="col">% of capital</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {portfolio.stress_results.map((result) => (
-                    <tr key={result.label}>
-                      <th scope="row">{result.label}</th>
-                      <td>{formatCurrency(result.hypothetical_loss_value)}</td>
-                      <td>{formatPercent(result.hypothetical_loss_pct, 2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
-            <p className="muted small">
-              Hypothetical scenario losses on current weights. These are not observed
-              drawdowns and not a prediction.
-            </p>
-          </Card>
-
-          <Card title="Construction notes">
-            <ul className="reasons">
-              {portfolio.notes.map((note) => (
-                <li key={note}>{note}</li>
-              ))}
-            </ul>
-          </Card>
-        </>
-      ) : null}
-    </div>
-  );
+  const reduce = useReducedMotion();
+  const usableRuns = runs.filter(run => run.observation !== null);
+  const toggle = (id: string) => setSelectedRuns(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+  async function update(action: () => Promise<Portfolio>, message: string) { setBusy(true); setError(null); try { onPortfolioUpdated(await action()); } catch (caught) { setError(caught instanceof ApiError ? caught.message : message); } finally { setBusy(false); } }
+  const build = () => update(() => api.buildPortfolio(selectedRuns, capital, { max_position_weight: .2, max_sector_weight: .35, min_cash_weight: .1, drawdown_intervention: .1, long_only: true, min_probability: threshold / 100 }), "Portfolio build failed.");
+  const stress = (shocks: { label: string; market_shock: number }[]) => portfolio && update(() => api.stressPortfolio(portfolio.id, shocks), "Stress test failed.");
+  const monitor = () => portfolio && update(() => api.monitorPortfolio(portfolio.id), "Paper NAV monitoring failed.");
+  const chart = portfolio ? [...portfolio.holdings.map(holding => ({ name: holding.ticker, value: holding.value })), { name: "Cash", value: portfolio.cash }].filter(item => item.value > 0) : [];
+  const nav = portfolio?.paper_nav_history.map(mark => ({ date: formatTimestamp(mark.as_of), value: mark.value, provider: mark.provider })) ?? [];
+  return <div className="stack portfolio-screen">
+    <GlassCard className="portfolio-intro"><span className="portfolio-intro__icon"><Wallet size={22} /></span><div><p className="eyebrow">PAPER PORTFOLIO</p><h2>Build with limits. See the risk.</h2><p>Allocation follows the historical forecast edge and is enforced in deterministic code.</p></div><Pill tone="warn">Paper trading only. No orders executed.</Pill></GlassCard>
+    {usableRuns.length ? <GlassCard><h2>Select research runs</h2><fieldset className="portfolio-run-picker"><legend className="sr-only">Include research runs</legend>{usableRuns.map(run => <label key={run.id} className={`portfolio-run-chip ${selectedRuns.includes(run.id) ? "portfolio-run-chip--selected" : ""}`}><input type="checkbox" checked={selectedRuns.includes(run.id)} onChange={() => toggle(run.id)} /><span><strong>{run.company_name ?? run.ticker}</strong><small>{run.ticker} · {pct(run.forecast?.probability)}</small></span></label>)}</fieldset><div className="portfolio-build-controls"><label htmlFor="capital">Virtual capital (₹)<input id="capital" type="number" min={1000} step={1000} value={capital} onChange={event => setCapital(Number(event.target.value))} /></label><label htmlFor="threshold">Inclusion threshold (%)<input id="threshold" type="number" min={1} max={99} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label><GradientButton onClick={() => void build()} disabled={busy || !selectedRuns.length || !Number.isFinite(capital) || capital < 1000 || threshold < 1 || threshold > 99}>{busy ? "Building…" : "Build portfolio"}</GradientButton></div><p className="muted small">A stock is included only when its estimated probability of outperforming the benchmark exceeds this threshold. Position, sector and cash limits are applied after selection. Lower thresholds are recorded in construction notes.</p></GlassCard> : <EmptyState title="No research runs available." hint="Run research on one or more companies first. The portfolio uses their forecast probabilities." />}
+    {busy ? <Spinner label="Updating the paper portfolio…" /> : null}{error ? <ErrorBox message={error} /> : null}
+    {portfolio ? <>
+      <div className="portfolio-overview"><GlassCard><div className="portfolio-card-head"><div><p className="eyebrow">ALLOCATION</p><h2>Holdings and cash</h2></div><ChartPie size={21} /></div><div className="portfolio-donut-wrap"><ResponsiveContainer width="100%" height={235}><PieChart><Pie data={chart} dataKey="value" nameKey="name" innerRadius={68} outerRadius={99} paddingAngle={2} stroke="#fff" strokeWidth={2} isAnimationActive={!reduce}>{chart.map((item, index) => <Cell key={item.name} fill={COLORS[index % COLORS.length]} />)}</Pie><ChartTooltip formatter={(value) => formatCurrency(Number(value))} /></PieChart></ResponsiveContainer><div className="portfolio-donut-center"><strong>{formatCurrency(portfolio.virtual_capital)}</strong><small>virtual capital</small></div></div><div className="portfolio-legend">{chart.map((item, index) => <span key={item.name}><i style={{ background: COLORS[index % COLORS.length] }} />{item.name} <b>{pct(item.value / portfolio.virtual_capital)}</b></span>)}</div></GlassCard>
+      <GlassCard><p className="eyebrow">SECTOR MIX</p><h2>Exposure by sector</h2><div className="portfolio-sector-list">{Object.entries(portfolio.sector_exposure).length ? Object.entries(portfolio.sector_exposure).map(([sector, value], index) => <div key={sector}><div><strong>{sector}</strong><span>{pct(value)}</span></div><div className="portfolio-sector-track"><motion.i initial={reduce ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} style={{ width: `${Math.max(0, Math.min(100, value * 100))}%`, background: COLORS[index % COLORS.length] }} /></div></div>) : <p className="muted">No sector exposure; the book is in cash.</p>}</div><p className="muted small">As of {formatTimestamp(portfolio.as_of)} · Long only: {portfolio.constraints.long_only ? "yes" : "no"}</p></GlassCard></div>
+      <GlassCard><p className="eyebrow">GUARDRAILS</p><h2>Constraint monitor</h2><div className="portfolio-limits"><Limit label="Largest position" value={portfolio.risk_metrics.largest_position_weight} limit={portfolio.constraints.max_position_weight} /><Limit label="Largest sector" value={portfolio.risk_metrics.largest_sector_weight} limit={portfolio.constraints.max_sector_weight} /><Limit label="Cash reserve" value={portfolio.risk_metrics.cash_weight} limit={portfolio.constraints.min_cash_weight} direction="min" /><Limit label="Drawdown intervention" value={portfolio.risk_metrics.observed_drawdown ?? portfolio.risk_metrics.simulated_drawdown} limit={portfolio.constraints.drawdown_intervention} /></div>{portfolio.risk_metrics.drawdown_breached ? <div className="portfolio-alert"><AlertTriangle size={18} /> Drawdown intervention is active. Risk increasing allocations are restricted.</div> : null}{portfolio.violations.length ? <div className="portfolio-violations">{portfolio.violations.map(v => <div key={`${v.constraint}-${v.detail}`}><AlertTriangle size={17} /><span><strong>{v.constraint} · {v.severity}</strong>{v.detail}</span></div>)}</div> : <p className="portfolio-pass"><ShieldCheck size={17} /> No reported constraint violations.</p>}</GlassCard>
+      <GlassCard><p className="eyebrow">RISK SNAPSHOT</p><h2>Current exposure</h2><div className="portfolio-risk-grid">{[["Gross exposure", portfolio.risk_metrics.gross_exposure, "Capital allocated to holdings."],["Cash", portfolio.risk_metrics.cash_weight, "Uninvested reserve."],["Largest position", portfolio.risk_metrics.largest_position_weight, "Largest single stock weight."],["Largest sector", portfolio.risk_metrics.largest_sector_weight, "Largest sector weight."]].map(([label, value, note]) => <Tooltip key={String(label)} label={String(note)}><span className="portfolio-risk-tile"><small>{label}</small><strong><StatCount value={Number(value) * 100} digits={1} suffix="%" /></strong></span></Tooltip>)}<Tooltip label="Herfindahl concentration index; larger values mean greater concentration."><span className="portfolio-risk-tile"><small>Concentration HHI</small><strong><StatCount value={portfolio.risk_metrics.concentration_hhi} digits={3} /></strong></span></Tooltip></div><div className="portfolio-drawdowns"><div><strong>Observed paper drawdown</strong><b>{pct(portfolio.risk_metrics.observed_drawdown)}</b><p>{portfolio.risk_metrics.observed_drawdown_note ?? "No later paper NAV marks available."}</p></div><div><strong>Simulated drawdown</strong><b>{pct(portfolio.risk_metrics.simulated_drawdown)}</b><p>{portfolio.risk_metrics.simulated_drawdown_note ?? "No simulated drawdown available."}</p></div></div></GlassCard>
+      <GlassCard><p className="eyebrow">POSITIONS</p><h2>Holdings</h2>{portfolio.holdings.length ? <TableWrap label="Portfolio holdings, scrollable"><table className="table portfolio-table"><caption className="sr-only">Paper holdings and their source research runs</caption><thead><tr><th scope="col">Ticker / source</th><th scope="col">Sector</th><th scope="col">Weight</th><th scope="col">Value</th><th scope="col">Shares</th><th scope="col">Ref price</th><th scope="col">Probability</th></tr></thead><tbody>{portfolio.holdings.map(holding => { const source = runs.find(run => run.id === holding.run_id); return <tr key={holding.ticker}><th scope="row"><strong>{holding.ticker}</strong>{source && onOpenRun ? <button type="button" className="portfolio-source-link" onClick={() => onOpenRun(source)}>View source run <ArrowUpRight size={13} /></button> : <small className="muted">Source run unavailable</small>}</th><td>{holding.sector}</td><td><span>{pct(holding.weight, 2)}</span><i className="portfolio-weight" style={{ width: `${Math.max(0, Math.min(100, holding.weight * 100))}%` }} /></td><td>{formatCurrency(holding.value)}</td><td>{holding.shares}</td><td>{formatCurrency(holding.reference_price)}</td><td>{pct(holding.probability)}</td></tr>; })}<tr><th scope="row">Cash</th><td>—</td><td>{pct(portfolio.risk_metrics.cash_weight, 2)}</td><td>{formatCurrency(portfolio.cash)}</td><td>—</td><td>—</td><td>—</td></tr></tbody></table></TableWrap> : <p>No holding met the inclusion rule; the portfolio remains fully in cash.</p>}</GlassCard>
+      <GlassCard><p className="eyebrow">WHAT IF?</p><h2>Stress test</h2><div className="portfolio-stress-controls"><label htmlFor="market-shock">Market shock <strong>{marketShock > 0 ? "+" : ""}{marketShock}%</strong><input id="market-shock" type="range" min={-20} max={10} step={1} value={marketShock} onChange={event => setMarketShock(Number(event.target.value))} /></label><GradientButton disabled={busy} onClick={() => void stress([{ label: `Market ${marketShock > 0 ? "+" : ""}${marketShock}%`, market_shock: marketShock / 100 }])}>Apply slider shock</GradientButton><button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void stress(EXTRA_SHOCKS)}>Run extra shocks</button></div><div className="portfolio-stress-presets">{EXTRA_SHOCKS.map(shock => <button key={shock.label} type="button" disabled={busy} onClick={() => void stress([shock])}>{shock.label}</button>)}</div>{portfolio.stress_results.length ? <div className="portfolio-stress-results">{portfolio.stress_results.map(result => <div className="portfolio-stress-result" key={result.label}><div className="portfolio-stress-result__head"><strong>{result.label}</strong><span><StatCount value={result.hypothetical_loss_value} prefix="₹" digits={0} /> · {pct(result.hypothetical_loss_pct, 2)}</span></div><div className="portfolio-loss-track"><motion.i initial={reduce ? false : { scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true }} style={{ width: `${Math.min(100, Math.abs(result.hypothetical_loss_pct) * 100)}%` }} /></div>{Object.keys(result.per_holding).length ? <div className="portfolio-holding-losses">{Object.entries(result.per_holding).map(([ticker, loss]) => <span key={ticker}>{ticker}: {formatCurrency(loss)}</span>)}</div> : <p className="muted small">Per-holding losses unavailable.</p>}<p className="muted small">{result.note}</p></div>)}</div> : <p className="muted">No stress results yet.</p>}<p className="muted small">Hypothetical scenarios on current weights. These are neither observed drawdowns nor predictions.</p></GlassCard>
+      <GlassCard><div className="portfolio-card-head"><div><p className="eyebrow">PAPER NAV</p><h2>Portfolio history</h2></div><button type="button" className="btn btn--small" disabled={busy} onClick={() => void monitor()}>Record NAV mark</button></div>{nav.length ? <div className="portfolio-nav-chart"><ResponsiveContainer width="100%" height={240}><LineChart data={nav}><CartesianGrid stroke="#e9e4f1" strokeDasharray="3 4" /><XAxis dataKey="date" tick={{ fontSize: 10 }} /><YAxis domain={["auto", "auto"]} tick={{ fontSize: 10 }} width={60} /><ChartTooltip formatter={(value) => formatCurrency(Number(value))} /><Line dataKey="value" stroke="#7654db" strokeWidth={3} dot={{ r: 4 }} isAnimationActive={!reduce} /></LineChart></ResponsiveContainer></div> : <p className="muted">No paper NAV marks available. Record a mark after a market close to begin the history.</p>}<p className="muted small">These are paper marks from {nav.length ? [...new Set(nav.map(item => item.provider))].join(", ") : "an unavailable provider"}; they are separate from hypothetical stress results.</p></GlassCard>
+      <GlassCard><p className="eyebrow">CONSTRUCTION NOTES</p><h2>How this book was built</h2>{portfolio.notes.length ? <ul className="reasons">{portfolio.notes.map(note => <li key={note}>{note}</li>)}</ul> : <p className="muted">No construction notes were returned.</p>}</GlassCard>
+    </> : null}
+  </div>;
 }

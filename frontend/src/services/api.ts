@@ -12,7 +12,7 @@ import type {
 } from "../types/contracts";
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
-let demoMode = import.meta.env.VITE_USE_MOCKS === "true";
+let demoMode = import.meta.env.VITE_USE_MOCKS === "true" || new URLSearchParams(window.location.search).get("demo") === "1";
 export const isDemoMode = () => demoMode;
 function activateDemoMode() {
   if (demoMode) return;

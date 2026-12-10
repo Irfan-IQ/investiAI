@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
-import { Clipboard, ExternalLink, GitBranch } from "lucide-react";
+import { CheckCircle2, Clipboard, ExternalLink, GitBranch, XCircle } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import type { Claim, Evidence, EvidenceImpact, QuarantinedItem } from "../types/contracts";
 import { api } from "../services/api";
 import { ValidationBadge, VerificationBadge, formatTimestamp } from "./common";
@@ -63,8 +64,9 @@ export function CitationChip({ evidenceId, evidenceById, runId, claimText }: { e
   </span>;
 }
 export function ClaimList({ claims, evidenceById, runId }: { claims: Claim[]; evidenceById: Map<string, Evidence>; runId?: string }) {
+  const reduce = useReducedMotion();
   if (!claims.length) return <p className="muted">No claims were made.</p>;
-  return <ul className="claims">{claims.map(claim => <li key={claim.id} className="claim"><p className="claim__text"><span className={`kind kind--${claim.kind}`}>{claim.kind}</span> {claim.text}</p><div className="claim__meta"><ValidationBadge status={claim.validation_status} />{claim.validation_reason ? <span className="muted small">{claim.validation_reason}</span> : null}</div><div className="claim__cites">{claim.evidence_ids.length ? claim.evidence_ids.map(id => <CitationChip key={id} evidenceId={id} evidenceById={evidenceById} runId={runId} claimText={claim.text} />) : <span className="muted small">no citation</span>}</div></li>)}</ul>;
+  return <ul className="claims">{claims.map((claim, index) => <motion.li key={claim.id} className={claim.validation_status === "supported" ? "claim" : "claim claim--rejected"} initial={reduce ? false : { opacity: 0, y: 9 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: reduce ? 0 : index * .06 }}><p className="claim__text"><span className={`kind kind--${claim.kind}`}>{claim.kind}</span> {claim.text}</p><div className="claim__meta">{claim.validation_status === "supported" ? <CheckCircle2 size={15} color="#087e5f" aria-label="Supported" /> : <XCircle size={15} color="#b12c55" aria-label="Rejected" />}<ValidationBadge status={claim.validation_status} />{claim.validation_reason ? <span className="muted small">{claim.validation_reason}</span> : null}</div><div className="claim__cites">{claim.evidence_ids.length ? claim.evidence_ids.map(id => <CitationChip key={id} evidenceId={id} evidenceById={evidenceById} runId={runId} claimText={claim.text} />) : <span className="muted small">no citation</span>}</div></motion.li>)}</ul>;
 }
 function FlaggedPassage({ passage, flags }: { passage: string; flags: string[] }) {
   const match = flags.find(flag => flag && passage.toLowerCase().includes(flag.toLowerCase()));

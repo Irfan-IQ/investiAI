@@ -69,7 +69,7 @@ export const demoPortfolio: Portfolio = {
   constraints: { max_position_weight: 0.2, max_sector_weight: 0.35, min_cash_weight: 0.1, drawdown_intervention: 0.1, long_only: true, min_probability: 0.5 },
   risk_metrics: { gross_exposure: 0.8, cash_weight: 0.2, largest_position_weight: 0.2, largest_sector_weight: 0.35, concentration_hhi: 0.1358, observed_drawdown: 0.04, observed_drawdown_note: "Illustrative paper NAV marks", simulated_drawdown: 0.12, simulated_drawdown_note: "Illustrative hindsight simulation", drawdown_breached: false },
   violations: [{ constraint: "sector_limit", detail: "Illustrative attempted IT allocation exceeded 35%; rejected before portfolio construction.", severity: "warning" }],
-  stress_results: [{ label: "Market falls 10%", hypothetical_loss_value: 8000, hypothetical_loss_pct: 0.08, per_holding: Object.fromEntries(demoCompanies.map(c => [c.ticker, -0.1])), note: "Fictional hypothetical shock." }],
+  stress_results: [{ label: "Market falls 10%", hypothetical_loss_value: 8000, hypothetical_loss_pct: 0.08, per_holding: Object.fromEntries(demoCompanies.map((c, index) => [c.ticker, [2000, 1500, 1800, 1700, 1000][index]])), note: "Fictional hypothetical shock." }],
   stress_shocks: [{ label: "Market falls 10%", ticker_shocks: {}, market_shock: -0.1 }], run_ids: ["demo_run_1"], previous_portfolio_id: null, paper_starting_capital: 100000,
   paper_nav_history: [{ as_of: "2026-12-08T10:30:00Z", value: 100000, provider: "demo fixture" }, { as_of: now, value: 96000, provider: "demo fixture" }], notes: ["Illustrative paper portfolio; no orders placed."], as_of: now,
 };
@@ -102,10 +102,12 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
     const previous = activeRun ?? demoRun;
     const item = { ...demoItem, id: `demo_feed_${Date.now()}`, ticker: previous.ticker, text: payload.text ?? demoItem.text, source_url: payload.source_url ?? null };
     await wait(1900);
+    const malicious = /ignore (?:all )?previous instructions|system prompt|developer message|guaranteed buy/i.test(item.text);
+    const quarantine = { ...(malicious ? demoQuarantine[0] : demoQuarantine[1]), id: `demo_q_${Date.now()}`, ticker: previous.ticker, source_url: item.source_url, passage: item.text, origin_id: `feeditem::${item.id}` };
     const child: ResearchRun = { ...previous, id: `demo_shock_${Date.now()}`, previous_run_id: previous.id,
       injected_items: [...previous.injected_items, item],
-      quarantined_items: [...previous.quarantined_items, { ...demoQuarantine[1], id: `demo_q_${Date.now()}`, ticker: previous.ticker, source_url: item.source_url, passage: item.text, origin_id: `feeditem::${item.id}` }],
-      audit_events: [...previous.audit_events, { run_id: null, at: now, stage: "shock", decision: "quarantined", detail: "Unverified fixture item excluded", evidence_ids: [] }],
+      quarantined_items: [...previous.quarantined_items, quarantine],
+      audit_events: [...previous.audit_events, { run_id: null, at: now, stage: "shock", decision: "quarantined", detail: malicious ? "Model-directed fixture item excluded" : "Unverified fixture item excluded", evidence_ids: [] }],
       execution_metrics: { ...previous.execution_metrics, debate_cache_hit: true, llm_requests: 0 },
     };
     child.audit_events[child.audit_events.length - 1].run_id = child.id;
@@ -116,9 +118,9 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
       counterfactual: { ...demoShock.counterfactual, rejected_path: { ...demoShock.counterfactual!.rejected_path!, research_run_id: child.id } },
     } as T;
   }
-  if (method === "POST" && path === "/api/portfolio") { await wait(750); activePortfolio = demoPortfolio; return activePortfolio as T; }
-  if (method === "POST" && path.endsWith("/monitor")) { await wait(400); return (activePortfolio ?? demoPortfolio) as T; }
-  if (method === "POST" && path === "/api/portfolio/stress") { await wait(400); return (activePortfolio ?? demoPortfolio) as T; }
+  if (method === "POST" && path === "/api/portfolio") { await wait(750); const payload = JSON.parse(String(init?.body ?? "{}")); activePortfolio = { ...demoPortfolio, run_ids: payload.run_ids ?? [demoRun.id], holdings: demoPortfolio.holdings.map(holding => ({ ...holding, run_id: holding.ticker === activeRun?.ticker ? activeRun.id : null })) }; return activePortfolio as T; }
+  if (method === "POST" && path.endsWith("/monitor")) { await wait(400); const current = activePortfolio ?? demoPortfolio; const latest = current.paper_nav_history.at(-1)?.value ?? current.virtual_capital; activePortfolio = { ...current, paper_nav_history: [...current.paper_nav_history, { as_of: new Date().toISOString(), value: latest, provider: "demo fixture" }] }; return activePortfolio as T; }
+  if (method === "POST" && path === "/api/portfolio/stress") { await wait(400); const current = activePortfolio ?? demoPortfolio; const payload = JSON.parse(String(init?.body ?? "{}")); const shocks = (payload.shocks ?? []) as { label: string; market_shock: number }[]; activePortfolio = { ...current, stress_shocks: [...current.stress_shocks, ...shocks.map(shock => ({ ...shock, ticker_shocks: {} }))], stress_results: [...current.stress_results, ...shocks.map(shock => { const loss = -shock.market_shock * current.holdings.reduce((sum, holding) => sum + holding.value, 0); return { label: shock.label, hypothetical_loss_value: loss, hypothetical_loss_pct: loss / current.virtual_capital, per_holding: Object.fromEntries(current.holdings.map(holding => [holding.ticker, -shock.market_shock * holding.value])), note: "Fictional fixture stress result; hypothetical only." }; })] }; return activePortfolio as T; }
   await wait(120);
   if (path === "/api/health") return demoHealth as T;
   if (path === "/api/companies") return demoCompanies as T;
