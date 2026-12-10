@@ -59,8 +59,8 @@ def assert_safe_url(url: str) -> str:
     return url
 
 
-def fetch_text(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str]:
-    """Fetch a URL safely. Returns (final_url, text). Raises UnsafeUrlError/httpx errors."""
+def fetch_bytes(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str, bytes]:
+    """Fetch a URL safely as raw bytes. Returns (final_url, content_type, data)."""
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
     assert_safe_url(url)
@@ -92,5 +92,12 @@ def fetch_text(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str]:
                     chunks.extend(chunk)
                     if len(chunks) > max_bytes:
                         raise UnsafeUrlError("response exceeds size limit")
-                return current, chunks.decode(response.encoding or "utf-8", errors="replace")
+                content_type = response.headers.get("content-type", "")
+                return current, content_type, bytes(chunks)
     raise UnsafeUrlError("too many redirects")
+
+
+def fetch_text(url: str, *, timeout: float, max_bytes: int) -> tuple[str, str]:
+    """Fetch a URL safely. Returns (final_url, text). Raises UnsafeUrlError/httpx errors."""
+    final_url, _, raw = fetch_bytes(url, timeout=timeout, max_bytes=max_bytes)
+    return final_url, raw.decode("utf-8", errors="replace")

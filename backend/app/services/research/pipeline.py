@@ -25,10 +25,12 @@ from app.schemas.research import (
     RunDiff,
     StageStatus,
 )
-from app.services.research.interfaces import Debate, Forecasting, MarketData, News, Verifier
-from app.services.evidence.injection import sanitise_for_prompt
+from app.services.research.interfaces import Debate, Filings, Forecasting, MarketData, News, Verifier
+from app.services.evidence.injection import detect_hype, detect_injection, sanitise_for_prompt
+from app.services.evidence.sentiment import analyze_evidence_sentiment
 from app.services.forecasting.scenario import build_scenario
 from app.services.ingestion.base import RawDocument
+from app.services.ingestion.filings import FilingProviderError
 from app.services.ingestion.http_fetch import UnsafeUrlError, assert_safe_url
 from app.services.ingestion.market_data import PriceHistory, ProviderError
 from app.services.ingestion.news import NewsProviderError
@@ -98,11 +100,13 @@ class ResearchPipeline:
         verifier: Verifier,
         debate: Debate,
         forecaster: Forecasting,
+        filings: Filings | None = None,
     ) -> None:
         self._settings = settings
         self._repository = repository
         self._market = market
         self._news = news
+        self._filings = filings
         self._verifier = verifier
         self._debate = debate
         self._forecaster = forecaster
@@ -113,6 +117,7 @@ class ResearchPipeline:
         *,
         injected_items: list[FeedItem] | None = None,
         previous_run_id: str | None = None,
+        filing_urls: list[str] | None = None,
     ) -> ResearchRun:
         company = self._settings.company(ticker)
         if company is None:
@@ -133,7 +138,7 @@ class ResearchPipeline:
 
         await self._checkpoint(run)
         try:
-            await self._execute(run, company)
+            await self._execute(run, company, filing_urls=filing_urls)
         except asyncio.CancelledError:
             run.status = RunStatus.FAILED
             run.warnings.append("Research was cancelled.")
@@ -165,7 +170,9 @@ class ResearchPipeline:
                     origin_id=origin, reasons=["Verification did not complete."],
                 ))
 
-    async def _execute(self, run: ResearchRun, company: CompanyInfo) -> None:
+    async def _execute(
+        self, run: ResearchRun, company: CompanyInfo, *, filing_urls: list[str] | None = None
+    ) -> None:
         histories = await self._fetch_market(run)
         if histories is None:
             run.status = RunStatus.FAILED
@@ -179,6 +186,9 @@ class ResearchPipeline:
         run.evidence.append(market_evidence)
 
         documents = await self._fetch_news(run, company)
+        urls = [*company.filing_urls, *(filing_urls or [])]
+        if urls:
+            documents.extend(await self._fetch_filings(run, company, urls))
         verification_started = utc_now()
         verification = self._verifier.verify_documents(company.ticker, documents)
         run.evidence.extend(verification.evidence)
@@ -188,21 +198,60 @@ class ResearchPipeline:
             document, notes = await asyncio.to_thread(feed_item_to_document, item, self._settings)
             run.warnings.extend(notes)
             origin = f"feeditem::{item.id}"
-            support = next((
-                evidence for evidence in verification.evidence
-                if evidence.is_trusted and evidence.source_url
-                and (not item.source_url or item.source_url == evidence.source_url)
-                and item.text.strip() == evidence.passage.strip()
-            ), None)
-            if support:
-                run.evidence.append(support.model_copy(update={
-                    "id": new_id("ev"), "source_type": SourceType.FEED_ITEM, "origin_id": origin,
-                }))
+
+            if detect_injection(document.text) or detect_hype(document.text):
+                # Never corroborate or look up poisoned/hype items; quarantine immediately.
+                document.publisher_domain = None
+                document.publisher = "unattributed submission"
+                checked = self._verifier.verify_documents(company.ticker, [document])
+                run.quarantined_items.extend(checked.quarantined)
+                run.warnings.extend(checked.warnings)
+                continue
+
+            support, corrob_reasons = self._verifier.corroborate_feed_item(
+                document.text,
+                source_url=document.url,
+                candidates=verification.evidence,
+            )
+            if support is None:
+                extra_docs = await self._fetch_shock_corroboration(run, company, document)
+                if extra_docs:
+                    extra_checked = self._verifier.verify_documents(company.ticker, extra_docs)
+                    existing_hashes = {e.content_hash for e in run.evidence}
+                    for ev in extra_checked.evidence:
+                        if ev.content_hash not in existing_hashes:
+                            run.evidence.append(ev)
+                            verification.evidence.append(ev)
+                            existing_hashes.add(ev.content_hash)
+                    run.quarantined_items.extend(extra_checked.quarantined)
+                    run.warnings.extend(extra_checked.warnings)
+                    support, corrob_reasons = self._verifier.corroborate_feed_item(
+                        document.text,
+                        source_url=document.url,
+                        candidates=verification.evidence,
+                    )
+
+            if support is not None:
+                merged_reasons = list(dict.fromkeys([*support.verification_reasons, *corrob_reasons]))
+                run.evidence.append(
+                    support.model_copy(
+                        update={
+                            "id": new_id("ev"),
+                            "source_type": SourceType.FEED_ITEM,
+                            "origin_id": origin,
+                            "verification_reasons": merged_reasons,
+                        }
+                    )
+                )
             else:
                 # A supplied URL is a claim of provenance, never an authenticated publisher.
                 document.publisher_domain = None
                 document.publisher = "unattributed submission"
                 checked = self._verifier.verify_documents(company.ticker, [document])
+                for q in checked.quarantined:
+                    for reason in corrob_reasons:
+                        if reason not in q.reasons:
+                            q.reasons.append(reason)
                 run.quarantined_items.extend(checked.quarantined)
                 run.warnings.extend(checked.warnings)
         run.stages.append(
@@ -218,6 +267,7 @@ class ResearchPipeline:
         await self._checkpoint(run)
         # Accepted submissions refer back to provider evidence already in the debate.
         trusted = [e for e in run.evidence if e.is_trusted and e.source_type != SourceType.FEED_ITEM]
+        run.sentiment = analyze_evidence_sentiment(run.evidence)
         debate_started = utc_now()
         outcome = await self._debate.run(
             company_name=company.name,
@@ -359,6 +409,59 @@ class ResearchPipeline:
             _stage("news", "complete", f"{len(documents)} candidate documents", started_at=started)
         )
         return documents
+
+    async def _fetch_filings(
+        self, run: ResearchRun, company: CompanyInfo, urls: list[str]
+    ) -> list[RawDocument]:
+        started = utc_now()
+        if self._filings is None:
+            run.warnings.append("Filing service not configured; filing URLs were skipped.")
+            run.stages.append(_stage("filings", "failed", "filing service unavailable", started_at=started))
+            return []
+        documents: list[RawDocument] = []
+        failures = 0
+        for url in urls:
+            try:
+                doc = await asyncio.to_thread(self._filings.fetch, url, company.ticker)
+                documents.append(doc)
+            except FilingProviderError as exc:
+                failures += 1
+                run.warnings.append(f"Filing unavailable at {url}: {exc}")
+        status = "failed" if failures == len(urls) else "complete"
+        run.stages.append(
+            _stage(
+                "filings",
+                status,
+                f"{len(documents)} filing(s) retrieved, {failures} failed",
+                started_at=started,
+            )
+        )
+        return documents
+
+    async def _fetch_shock_corroboration(
+        self, run: ResearchRun, company: CompanyInfo, document: RawDocument
+    ) -> list[RawDocument]:
+        """Independently retrieve candidate news/filings to check a paraphrased shock."""
+        from app.services.evidence.verification import _salient_terms_from_text
+
+        terms = sorted(_salient_terms_from_text(document.text))[:6]
+        extra_docs: list[RawDocument] = []
+        if terms:
+            query = " ".join(terms)
+            try:
+                extra_docs.extend(await asyncio.to_thread(self._news.fetch, query))
+            except NewsProviderError as exc:
+                run.warnings.append(
+                    f"Shock corroboration lookup failed ({exc}); uncorroborated items remain quarantined."
+                )
+        if document.url and self._filings is not None:
+            try:
+                extra_docs.append(
+                    await asyncio.to_thread(self._filings.fetch, document.url, company.ticker)
+                )
+            except FilingProviderError:
+                pass
+        return extra_docs
 
 
 def build_run_diff(

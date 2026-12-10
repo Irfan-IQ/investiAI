@@ -24,7 +24,7 @@ async def create_run(payload: CreateRunRequest,
     if payload.gemini_api_key:
         pipeline = make_pipeline(settings, repository, GeminiClient(settings, payload.gemini_api_key.get_secret_value()))
     try:
-        return await pipeline.run(payload.ticker)
+        return await pipeline.run(payload.ticker, filing_urls=payload.filing_urls)
     except UnknownCompanyError as exc:
         raise HTTPException(
             status_code=400,

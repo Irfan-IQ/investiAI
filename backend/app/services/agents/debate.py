@@ -151,6 +151,9 @@ class DebateService:
                     )
                 )
 
+        allowed_nums = {float(horizon)}
+        masked = (benchmark, company_name, ticker)
+
         for report in reports:
             validated = validator.validate_all(report.claims)
             rejected = len(validated) - sum(
@@ -164,6 +167,34 @@ class DebateService:
                 claim for claim in validated
                 if claim.validation_status == ValidationStatus.SUPPORTED
             ]
+            kept_args, arg_reasons = validator.validate_text_items(
+                report.arguments, allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if arg_reasons:
+                outcome.warnings.append(
+                    f"{report.role.value} analyst: {len(arg_reasons)} argument(s) omitted "
+                    f"({arg_reasons[0]})."
+                )
+                report.arguments = kept_args
+            kept_counter, counter_reasons = validator.validate_text_items(
+                report.counterarguments, allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if counter_reasons:
+                outcome.warnings.append(
+                    f"{report.role.value} analyst: {len(counter_reasons)} counterargument(s) omitted "
+                    f"({counter_reasons[0]})."
+                )
+                report.counterarguments = kept_counter
+            outlook_reason = validator.validate_text(
+                report.proposed_outlook, allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if outlook_reason:
+                outcome.warnings.append(
+                    f"{report.role.value} analyst outlook omitted ({outlook_reason})."
+                )
+                report.proposed_outlook = (
+                    "Withheld: proposed outlook contained unverified numerical claims or contradictions."
+                )
         outcome.reports = reports
 
         by_role = {r.role: r for r in reports}
@@ -196,6 +227,24 @@ class DebateService:
                     outcome.rebuttals.append(
                         fixtures.build_fixture_rebuttal(role, opponent)
                     )
+
+        for rebuttal in outcome.rebuttals:
+            kept_points, pt_reasons = validator.validate_text_items(
+                rebuttal.points, allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if pt_reasons:
+                outcome.warnings.append(
+                    f"{rebuttal.role.value} rebuttal: {len(pt_reasons)} point(s) omitted ({pt_reasons[0]})."
+                )
+                rebuttal.points = kept_points
+            kept_concessions, con_reasons = validator.validate_text_items(
+                rebuttal.concessions, allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if con_reasons:
+                outcome.warnings.append(
+                    f"{rebuttal.role.value} rebuttal: {len(con_reasons)} concession(s) omitted ({con_reasons[0]})."
+                )
+                rebuttal.concessions = kept_concessions
 
         quarantine_note = (
             f"{quarantined_count} input(s) were quarantined as unverified, duplicated or "
@@ -240,6 +289,38 @@ class DebateService:
             claim for claim in validated
             if claim.validation_status == ValidationStatus.SUPPORTED
         ]
+        kept_disagreements, dis_reasons = validator.validate_text_items(
+            thesis.key_disagreements, allowed_numbers=allowed_nums, masked_tokens=masked
+        )
+        if dis_reasons:
+            outcome.warnings.append(
+                f"Judge: {len(dis_reasons)} disagreement(s) omitted ({dis_reasons[0]})."
+            )
+            thesis.key_disagreements = kept_disagreements
+        for field_name, fallback in (
+            (
+                "summary",
+                "Summary withheld because the draft contained unverified numerical claims or contradictions; "
+                "refer to the verified supporting claims below.",
+            ),
+            (
+                "beginner_explanation",
+                "Explanation withheld because the draft contained unverified numerical claims or contradictions; "
+                "refer to the verified supporting claims and statistical forecast instead.",
+            ),
+            (
+                "outlook",
+                "Withheld: judge outlook contained unverified numerical claims or contradictions.",
+            ),
+        ):
+            field_reason = validator.validate_text(
+                getattr(thesis, field_name), allowed_numbers=allowed_nums, masked_tokens=masked
+            )
+            if field_reason:
+                outcome.warnings.append(
+                    f"Judge {field_name} sanitised ({field_reason})."
+                )
+                setattr(thesis, field_name, fallback)
         if any(report.mode == Mode.FIXTURE for report in reports) or any(
             rebuttal.mode == Mode.FIXTURE for rebuttal in outcome.rebuttals
         ) or thesis.mode == Mode.FIXTURE:

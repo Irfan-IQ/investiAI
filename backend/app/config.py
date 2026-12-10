@@ -32,6 +32,7 @@ TRUSTED_NEWS_DOMAINS: frozenset[str] = frozenset(
         "infosys.com",
         "hdfcbank.com",
         "relianceindustries.com",
+        "sunpharma.com",
     }
 )
 
@@ -41,30 +42,35 @@ COMPANY_UNIVERSE: tuple[CompanyInfo, ...] = (
         name="Tata Consultancy Services",
         sector="Information Technology",
         news_query='"Tata Consultancy Services" OR TCS stock NSE',
+        official_domain="tcs.com",
     ),
     CompanyInfo(
         ticker="INFY.NS",
         name="Infosys",
         sector="Information Technology",
         news_query='"Infosys" stock NSE',
+        official_domain="infosys.com",
     ),
     CompanyInfo(
         ticker="RELIANCE.NS",
         name="Reliance Industries",
         sector="Energy",
         news_query='"Reliance Industries" stock NSE',
+        official_domain="relianceindustries.com",
     ),
     CompanyInfo(
         ticker="HDFCBANK.NS",
         name="HDFC Bank",
         sector="Financials",
         news_query='"HDFC Bank" stock NSE',
+        official_domain="hdfcbank.com",
     ),
     CompanyInfo(
         ticker="SUNPHARMA.NS",
         name="Sun Pharmaceutical Industries",
         sector="Healthcare",
         news_query='"Sun Pharmaceutical" stock NSE',
+        official_domain="sunpharma.com",
     ),
 )
 

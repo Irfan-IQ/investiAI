@@ -21,9 +21,16 @@ class News(Protocol):
     def fetch(self, query: str) -> list[RawDocument]: ...
 
 
+class Filings(Protocol):
+    def fetch(self, url: str, ticker: str) -> RawDocument: ...
+
+
 class Verifier(Protocol):
     def verify_observation(self, observation: MarketObservation) -> Evidence: ...
     def verify_documents(self, ticker: str, documents: list[RawDocument]) -> VerificationResult: ...
+    def corroborate_feed_item(
+        self, item_text: str, *, source_url: str | None, candidates: list[Evidence]
+    ) -> tuple[Evidence | None, list[str]]: ...
 
 
 class Debate(Protocol):

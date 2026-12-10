@@ -14,6 +14,7 @@ from app.services.agents.debate import DebateService
 from app.services.agents.llm import LLMClient, build_llm_client
 from app.services.evidence.verification import VerificationService
 from app.services.forecasting.engine import ForecastService
+from app.services.ingestion.filings import FilingService
 from app.services.ingestion.market_data import MarketDataService
 from app.services.ingestion.news import NewsService
 from app.services.portfolio.engine import PortfolioService
@@ -58,11 +59,13 @@ def get_pipeline(
 
 def make_pipeline(settings: Settings, repository: ResearchRepository, llm: LLMClient | None) -> ResearchPipeline:
     """Build an isolated pipeline so a request credential never changes global state."""
+    company_domains = {c.official_domain for c in settings.companies if c.official_domain}
     return ResearchPipeline(
         settings=settings,
         repository=repository,
         market=MarketDataService(settings),
         news=NewsService(settings),
+        filings=FilingService(settings, company_domains=company_domains),
         verifier=VerificationService(settings),
         debate=DebateService(settings, llm),
         forecaster=ForecastService(settings),
