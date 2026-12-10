@@ -1415,3 +1415,80 @@ html[data-theme="dark"] .market-head__price strong { color: #ece8fa; }
   .market-head { flex-direction: column; align-items: flex-start; }
   .market-sparkline { width: 100%; }
 }
+
+/* =================================================================================
+   Phase 7 — Agent debate polish
+   ================================================================================= */
+.debate-rebuttal { position: relative; overflow: hidden; }
+.debate-rebuttal::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--rebuttal-color, #7250d7), transparent 85%);
+  opacity: .85;
+}
+.debate-rebuttal--bull { --rebuttal-color: #10a271; }
+.debate-rebuttal--bear { --rebuttal-color: #d83a66; }
+.debate-rebuttal--quant { --rebuttal-color: #38a8bf; }
+.debate-rebuttal--judge { --rebuttal-color: #9560d9; }
+.debate-rebuttal__arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(118, 90, 206, .08);
+  font-size: .7rem;
+  font-weight: 700;
+}
+.debate-rebuttal__to-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  color: #6c5b8c;
+  box-shadow: 0 1px 2px rgba(0,0,0,.08);
+}
+.debate-rebuttal__from--bull, .debate-rebuttal__to--bull { color: #087e5f; }
+.debate-rebuttal__from--bear, .debate-rebuttal__to--bear { color: #b12c55; }
+.debate-rebuttal__from--quant, .debate-rebuttal__to--quant { color: #2f8fa4; }
+.debate-rebuttal__from--judge, .debate-rebuttal__to--judge { color: #7b53c7; }
+
+/* Judge card — gets a subtle moving sheen so it reads as "the elevated verdict". */
+.debate-judge { position: relative; overflow: hidden; }
+.debate-judge::after {
+  content: "";
+  position: absolute;
+  top: -50%;
+  left: -40%;
+  width: 60%;
+  height: 200%;
+  background: linear-gradient(118deg, transparent 45%, rgba(149, 96, 217, .11) 55%, transparent 65%);
+  transform: translateX(-20%);
+  animation: judge-sheen 9s linear infinite;
+  pointer-events: none;
+}
+@keyframes judge-sheen {
+  0% { transform: translateX(-30%); }
+  100% { transform: translateX(280%); }
+}
+.debate-judge__summary { position: relative; z-index: 1; }
+
+/* Dark theme */
+html[data-theme="dark"] .debate-rebuttal__arrow { background: rgba(170, 150, 230, .14); }
+html[data-theme="dark"] .debate-rebuttal__to-icon { background: #2b2548; color: #d4cff0; }
+html[data-theme="dark"] .debate-rebuttal__from--bull, html[data-theme="dark"] .debate-rebuttal__to--bull { color: #7cf0bf; }
+html[data-theme="dark"] .debate-rebuttal__from--bear, html[data-theme="dark"] .debate-rebuttal__to--bear { color: #ff9fb3; }
+html[data-theme="dark"] .debate-rebuttal__from--quant, html[data-theme="dark"] .debate-rebuttal__to--quant { color: #88d7e5; }
+html[data-theme="dark"] .debate-rebuttal__from--judge, html[data-theme="dark"] .debate-rebuttal__to--judge { color: #c8a8ff; }
+html[data-theme="dark"] .debate-judge::after {
+  background: linear-gradient(118deg, transparent 45%, rgba(170, 120, 255, .09) 55%, transparent 65%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .debate-judge::after { animation: none; }
+}
