@@ -47,9 +47,12 @@ export function Explain({ run }: { run: ResearchRun | null }) {
     speakAt(0);
   }
   function pauseResume() { if (paused) window.speechSynthesis.resume(); else window.speechSynthesis.pause(); setPaused(!paused); }
+  const evidenceById = useMemo(() => new Map((run?.evidence ?? []).map(item => [item.id, item])), [run?.evidence]);
+  const citationIds = useMemo(
+    () => [...new Set((run?.thesis?.supporting_claims ?? []).filter(claim => claim.validation_status === "supported").flatMap(claim => claim.evidence_ids))],
+    [run?.thesis],
+  );
   if (!run?.thesis) return <EmptyState title="No explanation yet." hint="Run research first to get a plain-language thesis with linked evidence." />;
-  const evidenceById = new Map(run.evidence.map(item => [item.id, item]));
-  const citationIds = [...new Set(run.thesis.supporting_claims.filter(claim => claim.validation_status === "supported").flatMap(claim => claim.evidence_ids))];
   const confidence = run.confidence;
   return <div className="stack explain-screen">
     <GlassCard className="explain-hero"><BookOpenText size={25} /><div><p className="eyebrow">FIRST-TIME INVESTOR VIEW</p><h2>Research, in plain language.</h2><p>Read the case, inspect the evidence, and keep the uncertainty in view.</p></div><ModeBadge mode={run.thesis.mode} /></GlassCard>

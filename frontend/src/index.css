@@ -1615,3 +1615,48 @@ html[data-theme="dark"] .shock-delta-bar__before { background: rgba(200, 188, 22
 @media (prefers-reduced-motion: reduce) {
   .shock-phase.is-active .shock-phase__dot { animation: none; }
 }
+
+/* =================================================================================
+   Phase 10 — Dark-mode leftovers and a11y touch-ups
+   ================================================================================= */
+/* Recharts CartesianGrid + axis text + tooltip in dark mode. Presentation attributes
+   like `stroke="#e9e4f1"` are overridden by CSS when specificity is sufficient. */
+html[data-theme="dark"] .portfolio-nav-chart .recharts-cartesian-grid line {
+  stroke: #342c5b;
+}
+html[data-theme="dark"] .portfolio-nav-chart .recharts-cartesian-axis-tick text,
+html[data-theme="dark"] .portfolio-nav-chart .recharts-text {
+  fill: #c0bada;
+}
+html[data-theme="dark"] .recharts-default-tooltip {
+  background: #1e1a37 !important;
+  border-color: #342c5b !important;
+  color: #e7e3f7 !important;
+}
+html[data-theme="dark"] .recharts-tooltip-label,
+html[data-theme="dark"] .recharts-tooltip-item {
+  color: #e7e3f7 !important;
+}
+
+/* Evidence graph edges — subtle re-tint in dark mode so the lavender reads clearly. */
+html[data-theme="dark"] .graph-curves path { stroke: #a692ff !important; }
+html[data-theme="dark"] .graph-curves path[stroke="#ddd7e8"] { stroke: #3a3360 !important; }
+
+/* Keyboard focus ring on the new interactive bits. */
+.shock-preset:focus-visible,
+.shock-phase__dot:focus-visible,
+.toast__close:focus-visible {
+  outline: 2px solid #7250d7;
+  outline-offset: 2px;
+}
+html[data-theme="dark"] .shock-preset:focus-visible,
+html[data-theme="dark"] .toast__close:focus-visible {
+  outline-color: #a692ff;
+}
+
+/* Pre-existing portfolio weight bar shade in dark mode */
+html[data-theme="dark"] .portfolio-weight { background: linear-gradient(90deg, #a692ff, #38a8bf); }
+
+/* Market-sparkline dark-mode: paths keep green/red fills by inline attribute. Just
+   make sure the SVG does not inherit a text color that washes them out. */
+html[data-theme="dark"] .market-sparkline { color: inherit; }

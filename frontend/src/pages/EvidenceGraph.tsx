@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { GitBranch, Link2, ShieldCheck } from "lucide-react";
 import type { ClaimDependency, Evidence, ResearchRun } from "../types/contracts";
@@ -10,17 +10,22 @@ export function EvidenceGraph({ run }: { run: ResearchRun }) {
   const [hover, setHover] = useState<string | null>(null);
   const [selected, setSelected] = useState<Evidence | null>(null);
   const graph = run.dependency_graph;
+  const { claims, sourceIds, evidenceById, edges } = useMemo(() => {
+    const claimsById = new Map<string, ClaimDependency>();
+    for (const claim of graph?.claims ?? []) {
+      const prior = claimsById.get(claim.claim_id);
+      if (prior) claimsById.set(claim.claim_id, { ...prior, sources: [...prior.sources, ...claim.sources], downstream_ids: [...new Set([...prior.downstream_ids, ...claim.downstream_ids])] });
+      else claimsById.set(claim.claim_id, claim);
+    }
+    const claimList = [...claimsById.values()];
+    const srcIds = [...new Set(claimList.flatMap(c => c.sources.map(s => s.evidence_id)))];
+    const evById = new Map(run.evidence.map(item => [item.id, item]));
+    const seen = new Set<string>();
+    const edgeList = claimList.flatMap((c, claimIndex) => c.sources.map(s => ({ claim: c, claimIndex, sourceId: s.evidence_id, sourceIndex: srcIds.indexOf(s.evidence_id) })))
+      .filter(edge => { const key = `${edge.claim.claim_id}|${edge.sourceId}`; if (seen.has(key)) return false; seen.add(key); return true; });
+    return { claims: claimList, sourceIds: srcIds, evidenceById: evById, edges: edgeList };
+  }, [graph, run.evidence]);
   if (!graph?.claims.length) return <GlassCard><h2>Evidence graph unavailable</h2><p className="muted">This run did not return claim-to-passage dependencies.</p></GlassCard>;
-  const claimsById = new Map<string, ClaimDependency>();
-  for (const claim of graph.claims) {
-    const prior = claimsById.get(claim.claim_id);
-    if (prior) claimsById.set(claim.claim_id, { ...prior, sources: [...prior.sources, ...claim.sources], downstream_ids: [...new Set([...prior.downstream_ids, ...claim.downstream_ids])] });
-    else claimsById.set(claim.claim_id, claim);
-  }
-  const claims = [...claimsById.values()];
-  const sourceIds = [...new Set(claims.flatMap(claim => claim.sources.map(source => source.evidence_id)))];
-  const evidenceById = new Map(run.evidence.map(item => [item.id, item]));
-  const edges = claims.flatMap((claim, claimIndex) => claim.sources.map(source => ({ claim, claimIndex, sourceId: source.evidence_id, sourceIndex: sourceIds.indexOf(source.evidence_id) }))).filter((edge, index, all) => all.findIndex(other => other.claim.claim_id === edge.claim.claim_id && other.sourceId === edge.sourceId) === index);
   const height = Math.max(claims.length, sourceIds.length) * 112;
   const linked = (claimId: string, sourceId: string) => hover === null || hover === claimId || hover === sourceId || (hover.startsWith("claim:") && hover === `claim:${claimId}`) || (hover.startsWith("source:") && hover === `source:${sourceId}`);
   return <div className="stack graph-screen"><GlassCard className="graph-intro"><GitBranch size={23} /><div><p className="eyebrow">EVIDENCE DEPENDENCY GRAPH</p><h2>Trace a claim back to a passage.</h2><p>Hover a claim or source to follow its links. Select a source to inspect the verified record.</p></div></GlassCard>
