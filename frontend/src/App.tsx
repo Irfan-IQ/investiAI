@@ -1,51 +1,44 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { Activity, BookOpenText, FlaskConical, LayoutDashboard, Search, Settings2, ShieldAlert, Wallet } from "lucide-react";
 import type { CompanyInfo, HealthResponse, Portfolio, ResearchRun } from "./types/contracts";
-import { ApiError, api } from "./services/api";
-import { Disclosure, ErrorBox, Spinner } from "./components/common";
-import { TabPanel, Tabs } from "./components/Tabs";
-import type { TabItem } from "./components/Tabs";
+import { ApiError, api, isDemoMode } from "./services/api";
+import { ErrorBox, Spinner } from "./components/common";
+import { Drawer, GradientButton, Pill, SignalLine, Tooltip } from "./components/ui";
+import { QuarantineList } from "./components/evidence";
 import { ResearchDashboard } from "./pages/ResearchDashboard";
 import { AgentDebate } from "./pages/AgentDebate";
 import { PaperPortfolio } from "./pages/PaperPortfolio";
 import { ShockLab } from "./pages/ShockLab";
 
-type Tab = "research" | "debate" | "portfolio" | "shock";
-
-const TABS: TabItem<Tab>[] = [
-  { id: "research", label: "Research Dashboard" },
-  { id: "debate", label: "Agent Debate & Evidence" },
-  { id: "portfolio", label: "Paper Portfolio" },
-  { id: "shock", label: "Market Shock Lab" },
+type Tab = "research" | "debate" | "shock" | "portfolio" | "explain" | "rejected";
+const NAV: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: "research", label: "Research", icon: LayoutDashboard },
+  { id: "debate", label: "Debate", icon: Activity },
+  { id: "shock", label: "Shock Lab", icon: FlaskConical },
+  { id: "portfolio", label: "Portfolio", icon: Wallet },
+  { id: "explain", label: "Explain", icon: BookOpenText },
+  { id: "rejected", label: "Rejected Sources", icon: ShieldAlert },
 ];
 
-/**
- * The banner states what is actually live. Agent mode is called out because fixture
- * output must never read as a model result.
- */
-function HealthBanner({ health, geminiKeyPresent }: { health: HealthResponse; geminiKeyPresent: boolean }) {
-  const fixture = health.agents.mode === "fixture";
-  return (
-    <div className={`health ${fixture ? "health--fixture" : ""}`}>
-      <span>
-        <strong>Market data:</strong> {health.market_data_provider}
-        {health.market_data_is_realtime ? "" : " · delayed, not real-time"}
-      </span>
-      <span>
-        <strong>News:</strong> {health.news_provider}
-      </span>
-      <span>
-        <strong>Agents:</strong>{" "}
-        {geminiKeyPresent
-          ? "Gemini key ready for new requests; see each run for actual model mode"
-          : fixture
-          ? "fixture mode · no LLM credential, analyst text is not model output"
-          : `live · ${health.agents.model}`}
-      </span>
-      <span>
-        <strong>Storage:</strong> {health.storage.backend}
-      </span>
-    </div>
-  );
+function CompanyPicker({ companies, selected, onSelect, disabled }: { companies: CompanyInfo[]; selected: string; onSelect: (ticker: string) => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sector, setSector] = useState("All");
+  const sectors = useMemo(() => ["All", ...new Set(companies.map(c => c.sector))], [companies]);
+  const matches = companies.filter(c => (sector === "All" || c.sector === sector) && `${c.name} ${c.ticker}`.toLowerCase().includes(query.toLowerCase()));
+  const current = companies.find(c => c.ticker === selected);
+  return <div className="company-picker">
+    <button type="button" className="company-picker__trigger" aria-expanded={open} aria-controls="company-options" onClick={() => setOpen(value => !value)} disabled={disabled}>
+      <span className="company-picker__logo">{current?.ticker.slice(0, 1) ?? "?"}</span><span><strong>{current?.name ?? "Choose a company"}</strong><small>{selected || "NSE company"} · {current?.sector ?? "sector unavailable"}</small></span><span aria-hidden="true">⌄</span>
+    </button>
+    {open ? <div id="company-options" className="company-picker__menu">
+      <label className="sr-only" htmlFor="company-search">Search companies</label>
+      <div className="company-picker__search"><Search size={16} /><input id="company-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Search name or ticker" /></div>
+      <div className="sector-chips" aria-label="Filter by sector">{sectors.map(item => <button key={item} type="button" className={item === sector ? "sector-chip sector-chip--active" : "sector-chip"} onClick={() => setSector(item)}>{item}</button>)}</div>
+      <div className="company-picker__options">{matches.map(company => <button key={company.ticker} type="button" onClick={() => { onSelect(company.ticker); setOpen(false); setQuery(""); }}><strong>{company.name}</strong><small>{company.ticker} · {company.sector}</small></button>)}{!matches.length ? <p>No matching company.</p> : null}</div>
+    </div> : null}
+  </div>;
 }
 
 export default function App() {
@@ -56,158 +49,75 @@ export default function App() {
   const [geminiApiKey, setGeminiApiKey] = useState("");
   const [bootError, setBootError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
-
   const [run, setRun] = useState<ResearchRun | null>(null);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
-
-  const boot = useCallback(async () => {
-    setBooting(true);
-    setBootError(null);
-    try {
-      const [healthResponse, companyList] = await Promise.all([
-        api.health(),
-        api.companies(),
-      ]);
-      setHealth(healthResponse);
-      setCompanies(companyList);
-      setSelected((current) => current || companyList[0]?.ticker || "");
-    } catch (caught) {
-      setBootError(
-        caught instanceof ApiError ? caught.message : "Could not start the application.",
-      );
-    } finally {
-      setBooting(false);
-    }
-  }, []);
+  const [demo, setDemo] = useState(isDemoMode());
+  const [rejectedOpen, setRejectedOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const reduce = useReducedMotion();
 
   useEffect(() => {
-    void boot();
-  }, [boot]);
-
+    const update = () => {
+      setDemo(true);
+      void import("./services/mocks").then(({ demoHealth, demoCompanies }) => {
+        setHealth(demoHealth);
+        setCompanies(demoCompanies);
+      });
+    };
+    window.addEventListener("investiai:demo-mode", update);
+    return () => window.removeEventListener("investiai:demo-mode", update);
+  }, []);
+  const boot = useCallback(async () => {
+    setBooting(true); setBootError(null);
+    try { const [status, list] = await Promise.all([api.health(), api.companies()]); setHealth(status); setCompanies(list); setSelected(current => current || list[0]?.ticker || ""); }
+    catch (caught) { setBootError(caught instanceof ApiError ? caught.message : "Could not start the application."); }
+    finally { setBooting(false); }
+  }, []);
+  useEffect(() => { const timer = window.setTimeout(() => void boot(), 0); return () => window.clearTimeout(timer); }, [boot]);
+  // Poll checkpointed runs during the pending POST. Mock mode exposes the same stages.
+  useEffect(() => {
+    if (!running) return;
+    let active = true;
+    const poll = async () => { try { const found = (await api.listRuns()).find(item => item.ticker === selected); if (found && active) { const latest = await api.getRun(found.id); if (active) setRun(latest); } } catch { /* keep pending UI */ } };
+    void poll(); const timer = window.setInterval(() => void poll(), 650);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [running, selected]);
   const startRun = useCallback(async () => {
     if (!selected) return;
-    setRunning(true);
-    setRunError(null);
-    setAnnouncement(`Research started for ${selected}.`);
-    try {
-      const created = await api.createRun(selected, geminiApiKey.trim());
-      setRun(created);
-      setRuns((current) => [created, ...current.filter((r) => r.ticker !== created.ticker)]);
-      setAnnouncement(
-        `Research complete for ${created.company_name ?? created.ticker}. ` +
-          `${created.evidence.length} verified sources, ` +
-          `${created.quarantined_items.length} quarantined.`,
-      );
-    } catch (caught) {
-      const message =
-        caught instanceof ApiError ? caught.message : "The research run failed to start.";
-      setRunError(message);
-      setAnnouncement(`Research failed. ${message}`);
-    } finally {
-      setRunning(false);
-    }
+    setRunning(true); setRunError(null); setAnnouncement(`Research started for ${selected}.`); setTab("research");
+    try { const created = await api.createRun(selected, geminiApiKey.trim()); setRun(created); setRuns(current => [created, ...current.filter(item => item.id !== created.id && item.ticker !== created.ticker)]); setAnnouncement(`Research complete for ${created.company_name ?? created.ticker}. ${created.evidence.length} verified sources, ${created.quarantined_items.length} quarantined.`); }
+    catch (caught) { const message = caught instanceof ApiError ? caught.message : "The research run failed to start."; setRunError(message); setAnnouncement(`Research failed. ${message}`); }
+    finally { setRunning(false); }
   }, [selected, geminiApiKey]);
-
-  const handleRunUpdated = useCallback((updated: ResearchRun) => {
-    setRun(updated);
-    setRuns((current) => [
-      updated,
-      ...current.filter((r) => r.id !== updated.id && r.ticker !== updated.ticker),
-    ]);
-  }, []);
-
-  return (
-    <div className="app">
-      <a className="skip-link" href="#main-content">
-        Skip to main content
-      </a>
-
-      <header className="app__header">
-        <div>
-          <h1>Indian Equity Research Desk</h1>
-          <p className="muted small">
-            Evidence-driven, citation-checked, manipulation-resistant research on NSE
-            companies. PromptWaves: Signal in the Noise.
-          </p>
-        </div>
-      </header>
-
-      <Disclosure />
-
-      {/* Status changes are announced for users who are not watching the spinner. */}
-      <p className="sr-only" role="status">
-        {announcement}
-      </p>
-
-      {booting ? <Spinner label="Connecting to the research API…" /> : null}
-      {bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}
-      {health ? <HealthBanner health={health} geminiKeyPresent={Boolean(geminiApiKey.trim())} /> : null}
-
-      {!booting && !bootError ? (
-        <>
-          <div className="controls">
-            <label htmlFor="gemini-api-key">Gemini API key (optional)</label>
-            <input
-              id="gemini-api-key"
-              type="password"
-              autoComplete="off"
-              value={geminiApiKey}
-              onChange={(event) => setGeminiApiKey(event.target.value)}
-              placeholder="Paste a Gemini API key"
-            />
-            <p className="muted small">
-              Used for new research and shock reruns in this tab. Cleared on reload;
-              sent to the backend for model calls, never saved with research results.
-            </p>
-          </div>
-          <Tabs
-            items={TABS}
-            active={tab}
-            onChange={setTab}
-            label="Research desk views"
-            idPrefix="desk"
-          />
-
-          {runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
-          {running ? (
-            <Spinner label="Fetching market data and news, verifying sources, running the debate…" />
-          ) : null}
-
-          <main id="main-content" aria-busy={running}>
-            <TabPanel id="research" idPrefix="desk" active={tab === "research"}>
-              <ResearchDashboard
-                companies={companies}
-                selected={selected}
-                onSelect={setSelected}
-                onRun={() => void startRun()}
-                running={running}
-                run={run}
-              />
-            </TabPanel>
-            <TabPanel id="debate" idPrefix="desk" active={tab === "debate"}>
-              <AgentDebate run={run} />
-            </TabPanel>
-            <TabPanel id="portfolio" idPrefix="desk" active={tab === "portfolio"}>
-              <PaperPortfolio runs={runs} portfolio={portfolio} onPortfolioUpdated={setPortfolio} />
-            </TabPanel>
-            <TabPanel id="shock" idPrefix="desk" active={tab === "shock"}>
-              <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()}
-                portfolio={portfolio} onPortfolioUpdated={setPortfolio} />
-            </TabPanel>
-          </main>
-        </>
-      ) : null}
-
-      <footer className="app__footer">
-        <p className="muted small">
-          Data sources are cited on every claim. Market data is end-of-day and delayed.
-          Outputs are research and education, not investment advice.
-        </p>
-      </footer>
-    </div>
-  );
+  const handleRunUpdated = useCallback((updated: ResearchRun) => { setRun(updated); setRuns(current => [updated, ...current.filter(item => item.id !== updated.id && item.ticker !== updated.ticker)]); }, []);
+  const rejectedCount = run?.quarantined_items.length ?? 0;
+  const metrics = run?.execution_metrics;
+  return <div className="aurora-app">
+    <a className="skip-link" href="#main-content">Skip to main content</a>
+    <motion.div className="ambient-orb ambient-orb--one" aria-hidden="true" animate={reduce ? undefined : { x: [0, 45, 0], y: [0, -32, 0] }} transition={{ duration: 36, repeat: Infinity, ease: "easeInOut" }} />
+    <motion.div className="ambient-orb ambient-orb--two" aria-hidden="true" animate={reduce ? undefined : { x: [0, -38, 0], y: [0, 28, 0] }} transition={{ duration: 40, repeat: Infinity, ease: "easeInOut" }} />
+    <div className="disclaimer-ribbon" role="note">Education, not investment advice. Paper trading only. No returns promised.</div>
+    <aside className="rail" aria-label="Main navigation"><div className="rail__brand"><span className="rail__mark"><SignalLine /></span><span><strong>Investi<span>AI</span></strong><small>SIGNAL IN THE NOISE</small></span></div><div className="rail__section">WORKSPACE</div>
+      <nav className="rail__nav">{NAV.map(item => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "rail__item rail__item--active" : "rail__item"} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><Icon size={19} strokeWidth={1.9} /><span>{item.label}</span>{item.id === "rejected" && rejectedCount ? <em>{rejectedCount}</em> : null}</button>; })}</nav>
+      <div className="rail__bottom"><Pill tone={demo ? "warn" : health?.agents.mode === "live" ? "verified" : "neutral"}>{demo ? "Demo data" : health?.agents.mode === "live" ? "Live agents" : "Fixture agents"}</Pill><small>Indian equity research · paper only</small></div></aside>
+    <div className="workspace"><header className="topbar"><div className="topbar__intro"><p className="eyebrow">RESEARCH WORKSPACE / {NAV.find(item => item.id === tab)?.label.toUpperCase()}</p><h1>{tab === "research" ? "Research desk" : NAV.find(item => item.id === tab)?.label}</h1></div>
+      <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
+      {settingsOpen ? <div className="settings-popover"><label htmlFor="gemini-api-key">Gemini API key (optional)</label><input id="gemini-api-key" type="password" autoComplete="off" value={geminiApiKey} onChange={event => setGeminiApiKey(event.target.value)} placeholder="Paste a Gemini API key" /><p>Held in this tab only. Sent for new research and shock reruns; cleared on reload.</p></div> : null}</header>
+      <div className="status-strip"><Pill tone={demo ? "warn" : "neutral"}>{demo ? "Demo data · fictional fixtures" : run?.mode === "live" ? "LIVE MODEL" : "FIXTURE · NOT MODEL OUTPUT"}</Pill><Pill>Delayed data, not real-time</Pill><Pill>{health?.storage.backend ?? "Storage unavailable"}</Pill>{metrics ? <Tooltip label={metrics.note}><Pill tone="accent">{metrics.elapsed_ms} ms · {metrics.llm_requests} calls · ~{metrics.estimated_tokens} tokens{metrics.debate_cache_hit ? " · cache hit" : ""}</Pill></Tooltip> : null}</div>
+      <p className="sr-only" role="status" aria-live="polite">{announcement}</p>{booting ? <Spinner label="Connecting to the research API…" /> : null}{bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}{runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
+      <main id="main-content" aria-busy={running} className="workspace__main"><AnimatePresence mode="wait"><motion.div key={tab} initial={reduce ? false : { opacity: 0, y: 12, filter: "blur(4px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={reduce ? { opacity: 1 } : { opacity: 0, y: -8 }} transition={{ duration: reduce ? 0 : 0.24 }}>
+        {tab === "research" ? <ResearchDashboard companies={companies} selected={selected} onSelect={setSelected} onRun={() => void startRun()} running={running} run={run} /> : null}
+        {tab === "debate" ? <AgentDebate run={run} /> : null}
+        {tab === "shock" ? <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()} portfolio={portfolio} onPortfolioUpdated={setPortfolio} /> : null}
+        {tab === "portfolio" ? <PaperPortfolio runs={runs} portfolio={portfolio} onPortfolioUpdated={setPortfolio} /> : null}
+        {tab === "explain" ? <div className="stack"><div className="glass-card"><p className="eyebrow">PLAIN LANGUAGE</p><h2>What the research means</h2><p>{run?.thesis?.beginner_explanation ?? "Run research to see a beginner explanation with cited evidence."}</p><p className="muted small">{run?.disclosure ?? "Education, not investment advice. Paper trading only."}</p></div><ResearchDashboard companies={companies} selected={selected} onSelect={setSelected} onRun={() => void startRun()} running={running} run={run} /></div> : null}
+        {tab === "rejected" ? <div className="glass-card"><h2>Rejected sources</h2><p className="muted">These items were excluded from trusted forecasts and allocation.</p><QuarantineList items={run?.quarantined_items ?? []} /></div> : null}
+      </motion.div></AnimatePresence></main><footer className="workspace__footer">{run?.disclosure ?? "Education, not investment advice. Paper trading only. No returns promised."}</footer></div>
+    <button type="button" className="rejected-float" onClick={() => setRejectedOpen(true)} aria-label={`Open rejected sources, ${rejectedCount} items`}><ShieldAlert size={17} /> Rejected Sources <motion.span key={rejectedCount} className="rejected-float__count" initial={reduce ? false : { scale: 1.35, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 450, damping: 20 }}>{rejectedCount}</motion.span></button>
+    <Drawer open={rejectedOpen} onClose={() => setRejectedOpen(false)} title={`Rejected Sources (${rejectedCount})`}><p className="muted small">These inputs never entered the trusted analyst context.</p><QuarantineList items={run?.quarantined_items ?? []} /></Drawer>
+  </div>;
 }

@@ -66,6 +66,14 @@ echo "VITE_API_BASE_URL=http://127.0.0.1:8010" > frontend/.env.local
 No API key is required to run the whole flow. See **Fixture mode** below for what that
 changes.
 
+For the Aurora Signal frontend walkthrough without a backend, set
+`VITE_USE_MOCKS=true` in `frontend/.env.local` and restart Vite. The UI also switches
+to demo data when the API cannot be reached. This mode is visibly labelled **Demo
+data**; its passages, prices, probabilities and portfolio are fictional fixtures, not
+live observations or real citations. The fixture research POST simulates stage
+progress for roughly two seconds. Desktop and 375px mobile QA captures are in
+`frontend/screenshots/`.
+
 ---
 
 ## Demo script
@@ -262,10 +270,9 @@ the UI breaks with it, so they are worth keeping in view.
 **Request and response shape**
 
 - `POST /api/research/runs` is **synchronous**: the UI holds one request open for the whole
-  pipeline (roughly 3–8 seconds live) and renders stage results only when the run returns.
-  The 202-plus-polling path in `AGENTS.md` is not implemented, so progress is reported
-  *after the fact* from `run.stages`, not streamed. A view that needs live stage-by-stage
-  progress would need a polling or SSE endpoint added first.
+  pipeline. While it is pending, the frontend polls `listRuns` and `getRun` for checkpointed
+  stage progress; when no checkpoint is visible it shows a provisional timed animation.
+  The 202-plus-polling job contract in `AGENTS.md` is not implemented.
 - Only one run is held per ticker in UI state. Re-running the same ticker replaces it.
 - The shock endpoint returns the full new run plus `item`, the feed item just submitted.
   The UI filters quarantine on `origin === "feeditem::<item.id>"` to show how *this*

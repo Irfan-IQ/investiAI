@@ -81,7 +81,7 @@ export function AgentDebate({ run }: { run: ResearchRun | null }) {
             </>
           ) : null}
           <h3>Claims and citations</h3>
-          <ClaimList claims={report.claims} evidenceById={evidenceById} />
+          <ClaimList claims={report.claims} evidenceById={evidenceById} runId={run.id} />
           <h3>Uncertainty</h3>
           <p className="muted">{report.uncertainty}</p>
           {report.model_name ? (

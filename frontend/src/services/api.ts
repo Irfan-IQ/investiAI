@@ -12,6 +12,18 @@ import type {
 } from "../types/contracts";
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+let demoMode = import.meta.env.VITE_USE_MOCKS === "true";
+export const isDemoMode = () => demoMode;
+function activateDemoMode() {
+  if (demoMode) return;
+  demoMode = true;
+  window.dispatchEvent(new Event("investiai:demo-mode"));
+}
+
+async function demoRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const { mockRequest } = await import("./mocks");
+  return mockRequest<T>(path, init);
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -26,6 +38,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (demoMode) return demoRequest<T>(path, init);
   let response: Response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
@@ -33,11 +46,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
   } catch {
-    throw new ApiError(
-      0,
-      "network_unreachable",
-      `Cannot reach the research API at ${BASE_URL}. Is the backend running?`,
-    );
+    activateDemoMode();
+    return demoRequest<T>(path, init);
   }
 
   if (!response.ok) {

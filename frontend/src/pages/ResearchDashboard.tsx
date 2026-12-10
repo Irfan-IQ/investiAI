@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ArrowDownRight, ArrowUpRight, Minus, X } from "lucide-react";
 import type { CompanyInfo, ResearchRun } from "../types/contracts";
 import {
   Card,
@@ -7,6 +9,8 @@ import {
   formatTimestamp,
 } from "../components/common";
 import { ClaimList } from "../components/evidence";
+import { GlassCard, Pill, SignalLine, StatCount } from "../components/ui";
+import { PipelineStepper } from "../components/PipelineStepper";
 
 interface Props {
   companies: CompanyInfo[];
@@ -82,17 +86,27 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
   if (!forecast) {
     return <EmptyState title="No forecast was produced for this run." />;
   }
-  if (!forecast.available) {
+  if (!forecast.available || forecast.probability === null) {
     return (
       <div className="notice notice--warn">
-        <strong>Probability unavailable.</strong>
-        <p>{forecast.unavailable_reason}</p>
+        <strong>Abstaining: {forecast.unavailable_reason ?? "A valid probability is unavailable."}</strong>
       </div>
     );
   }
   const diagnostics = forecast.diagnostics;
+  const probability = forecast.probability;
+  const angle = Math.max(0, Math.min(1, probability)) * 360;
+  const radians = angle * Math.PI / 180;
   return (
     <>
+      <div className="forecast-hero">
+        <div className="forecast-gauge" role="img" aria-label={`${formatPercent(probability, 1)} probability`} style={{ background: `conic-gradient(#7155e7 0deg, #a256e8 ${angle * 0.65}deg, #45bfce ${angle}deg, #e7e5f1 ${angle}deg 360deg)` }}>
+          <div className="forecast-gauge__inner"><span className="eyebrow">HISTORICAL ESTIMATE</span><strong><StatCount value={probability * 100} digits={1} suffix="%" /></strong><small>to outperform</small></div>
+          <svg className="forecast-gauge__needle" viewBox="0 0 100 100" aria-hidden="true"><line x1={50 + 40 * Math.sin(radians)} y1={50 - 40 * Math.cos(radians)} x2={50 + 48 * Math.sin(radians)} y2={50 - 48 * Math.cos(radians)} stroke="#302849" strokeWidth="2.5" strokeLinecap="round" /></svg>
+        </div>
+        <div className="forecast-hero__copy"><p className="eyebrow">THE FORECAST</p><h3>{run.company_name ?? run.ticker} has a {formatPercent(probability, 1)} historical estimate to beat {forecast.benchmark} over {forecast.horizon_trading_days} trading days.</h3><div className="forecast-hero__badges"><Pill tone="accent">{forecast.direction}</Pill><Pill tone={forecast.calibration_status === "backtested" ? "verified" : "warn"}>{forecast.calibration_status}</Pill></div><p>{forecast.event}</p></div>
+      </div>
+      {diagnostics ? <div className="brier-compare"><span>Holdout Brier · lower is better</span><div><label>Model {diagnostics.model_brier_score ?? "unavailable"}</label><span className="brier-compare__track"><i style={{ width: `${Math.min(100, (diagnostics.model_brier_score ?? 0) * 200)}%` }} /></span></div><div><label>Baseline {diagnostics.baseline_brier_score ?? "unavailable"}</label><span className="brier-compare__track"><i style={{ width: `${Math.min(100, (diagnostics.baseline_brier_score ?? 0) * 200)}%` }} /></span></div><small>{diagnostics.sample_size} sample windows · {diagnostics.validation_rows ?? "unavailable"} holdout windows</small></div> : null}
       <div className="metric-row">
         <div className="metric metric--big">
           <span className="metric__label">Probability</span>
@@ -200,63 +214,32 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
 }
 
 export function ResearchDashboard({
-  companies,
   selected,
-  onSelect,
-  onRun,
   running,
   run,
 }: Props) {
   const evidenceById = new Map((run?.evidence ?? []).map((e) => [e.id, e]));
+  const [dismissed, setDismissed] = useState<{ runId: string | undefined; items: string[] }>({ runId: undefined, items: [] });
+  const warnings = (run?.warnings ?? []).filter(warning => dismissed.runId !== run?.id || !dismissed.items.includes(warning));
 
   return (
     <div className="stack">
-      <Card title="Start research">
-        <div className="controls">
-          <label htmlFor="company">Company</label>
-          <select
-            id="company"
-            value={selected}
-            onChange={(event) => onSelect(event.target.value)}
-            disabled={running || !companies.length}
-          >
-            {companies.map((company) => (
-              <option key={company.ticker} value={company.ticker}>
-                {company.name} ({company.ticker}) · {company.sector}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="btn" onClick={onRun} disabled={running}>
-            {running ? "Researching…" : "Run research"}
-          </button>
-        </div>
-        <p className="muted small">
-          End-of-day price history and attributed news only. A research run fetches live
-          data each time, so it takes a few seconds.
-        </p>
-      </Card>
+      <GlassCard className="desk-intro"><div><p className="eyebrow">THE RESEARCH DESK</p><h2>From market noise to a cited signal.</h2><p>Follow each source through verification, debate and a measurable forecast. Market prices are delayed, and every result carries its limits.</p></div><SignalLine className="desk-intro__line" /></GlassCard>
+      {running ? <PipelineStepper stages={run?.ticker === selected ? run.stages : []} running /> : null}
 
-      {!run ? (
+      {!run && !running ? (
         <EmptyState
           title="No research run yet."
           hint="Pick a company and run research to see evidence, the analyst debate and a forecast."
         />
-      ) : (
+      ) : run ? (
         <>
           <Card
             title={run.company_name ?? run.ticker}
             subtitle={`${run.ticker} · run ${run.id}`}
             action={<ModeBadge mode={run.mode} />}
           >
-            <div className="pipeline">
-              {run.stages.map((stage) => (
-                <div key={stage.name} className={`pipeline__stage pipeline__stage--${stage.status}`}>
-                  <strong>{stage.name.replace(/_/g, " ")}</strong>
-                  <span className="small">{stage.status}</span>
-                  {stage.detail ? <span className="small muted">{stage.detail}</span> : null}
-                </div>
-              ))}
-            </div>
+            {!running ? <PipelineStepper stages={run.stages} running={false} /> : null}
             <p className="muted small">
               Status {run.status} · updated {formatTimestamp(run.updated_at)}
               {run.previous_run_id ? ` · reran from ${run.previous_run_id}` : ""}
@@ -266,25 +249,21 @@ export function ResearchDashboard({
               Model requests this run: {run.execution_metrics.llm_requests}. Estimated tokens: {run.execution_metrics.estimated_tokens}.
             </p>
             {run.confidence ? (
-              <p className="muted small">
-                Research sufficiency: {run.confidence.assessment}{run.confidence.abstain ? "; directional thesis withheld" : ""}.
-                {run.confidence.note}
-              </p>
+              <div className="confidence-panel"><div><strong>Research sufficiency</strong><Pill tone={run.confidence.abstain ? "warn" : "accent"}>{run.confidence.assessment}{run.confidence.abstain ? " · abstain" : ""}</Pill></div><div className="confidence-segments" aria-label={`Research sufficiency: ${run.confidence.assessment}`}>{Array.from({ length: 5 }, (_, index) => <span key={index} className={index < Math.min(5, Math.max(1, run.confidence!.verified_documents)) ? "confidence-segments__filled" : ""} />)}</div><p className="muted small">{run.confidence.note}</p><ul className="reasons">{run.confidence.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul></div>
             ) : null}
-            {run.warnings.length ? (
-              <details open>
-                <summary>Run warnings ({run.warnings.length})</summary>
-                <ul className="reasons">
-                  {run.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
+            {warnings.length ? <div className="warning-stack"><strong>Run warnings ({warnings.length})</strong>{warnings.map(warning => <div className="warning-stack__item" key={warning}><span>{warning}</span><button type="button" aria-label={`Dismiss warning: ${warning}`} onClick={() => setDismissed(current => ({ runId: run.id, items: current.runId === run.id ? [...current.items, warning] : [warning] }))}><X size={16} /></button></div>)}</div> : null}
+            <p className="muted small">{run.disclosure}</p>
           </Card>
 
           {run.observation ? (
             <Card title="Market observation">
+              <div className="market-grid">
+                {([
+                  ["1 day", run.observation.return_1d], ["5 days", run.observation.return_5d],
+                  ["20 days", run.observation.return_20d], ["60 days", run.observation.return_60d],
+                  ["vs NIFTY 50", run.observation.relative_return_20d], ["20d vol · annualised", run.observation.volatility_20d_annualised],
+                ] as const).map(([label, value]) => <div key={label} className="market-tile"><span className="market-tile__label">{label}</span><strong className={value === null ? "" : value > 0 ? "market-tile__positive" : value < 0 ? "market-tile__negative" : ""}>{value === null ? "unavailable" : <StatCount value={value * 100} digits={2} suffix="%" />}{value !== null ? value > 0 ? <ArrowUpRight size={15} /> : value < 0 ? <ArrowDownRight size={15} /> : <Minus size={15} /> : null}</strong></div>)}
+              </div>
               <div className="metric-row">
                 <div className="metric">
                   <span className="metric__label">Last close</span>
@@ -342,11 +321,11 @@ export function ResearchDashboard({
                 </>
               ) : null}
               <h3>Supporting claims</h3>
-              <ClaimList claims={run.thesis.supporting_claims} evidenceById={evidenceById} />
+              <ClaimList claims={run.thesis.supporting_claims} evidenceById={evidenceById} runId={run.id} />
             </Card>
           ) : null}
         </>
-      )}
+      ) : null}
     </div>
   );
 }
