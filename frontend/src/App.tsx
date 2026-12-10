@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Activity, BookOpenText, FlaskConical, Home, LayoutDashboard, Search, Settings2, ShieldAlert, Wallet } from "lucide-react";
+import { Activity, BookOpenText, FlaskConical, Home, LayoutDashboard, Moon, Search, Settings2, ShieldAlert, Sun, Wallet } from "lucide-react";
 import type { CompanyInfo, HealthResponse, Portfolio, ResearchRun } from "./types/contracts";
 import { ApiError, api, isDemoMode } from "./services/api";
 import { ErrorBox, Spinner } from "./components/common";
@@ -21,6 +21,40 @@ const PaperPortfolio = lazy(() => import("./pages/PaperPortfolio").then(module =
 function introMode(): IntroMode {
   if (new URLSearchParams(window.location.search).get("intro") === "1") return "full";
   try { return sessionStorage.getItem("investiai-intro-seen") === "1" ? "short" : "full"; } catch { return "full"; }
+}
+
+type Theme = "light" | "dark";
+function initialTheme(): Theme {
+  try {
+    const stored = localStorage.getItem("investiai-theme");
+    if (stored === "light" || stored === "dark") return stored;
+  } catch { /* storage blocked */ }
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
+  }
+  return "light";
+}
+function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
+  const dark = theme === "dark";
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      onClick={onToggle}
+      aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+      aria-pressed={dark}
+      title={dark ? "Switch to light theme" : "Switch to dark theme"}
+    >
+      <span className="theme-toggle__icon" aria-hidden="true">
+        {dark ? <Moon size={14} /> : <Sun size={14} />}
+      </span>
+      <span className="theme-toggle__label">{dark ? "Dark" : "Light"}</span>
+      <span className="theme-toggle__icon" aria-hidden="true">
+        {dark ? <Sun size={13} /> : <Moon size={13} />}
+      </span>
+    </button>
+  );
 }
 
 type Tab = "research" | "debate" | "shock" | "portfolio" | "explain" | "rejected";
@@ -75,7 +109,18 @@ export default function App() {
   const [introVisible, setIntroVisible] = useState(true);
   const [landingReady, setLandingReady] = useState(false);
   const [landingRevealing, setLandingRevealing] = useState(false);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const reduce = useReducedMotion();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.setAttribute("data-theme", theme);
+    try { localStorage.setItem("investiai-theme", theme); } catch { /* storage blocked */ }
+    const timer = window.setTimeout(() => root.classList.remove("theme-switching"), 60);
+    return () => window.clearTimeout(timer);
+  }, [theme]);
+  const toggleTheme = useCallback(() => setTheme(current => current === "dark" ? "light" : "dark"), []);
 
   useEffect(() => {
     const update = () => {
@@ -123,7 +168,7 @@ export default function App() {
     <div className="disclaimer-ribbon" role="note">Education, not investment advice. Paper trading only. No returns promised.</div>
     <aside className="rail" aria-label="Main navigation"><button type="button" className="rail__brand" aria-label="Go to home page" onClick={() => setTab("landing")}><span className="rail__mark"><SignalLine /></span><span><strong>Investi<span>AI</span></strong><small>SIGNAL IN THE NOISE</small></span></button><div className="rail__section">WORKSPACE</div>
       <nav className="rail__nav">{NAV.map(item => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "rail__item rail__item--active" : "rail__item"} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><Icon size={19} strokeWidth={1.9} /><span>{item.label}</span>{item.id === "rejected" && rejectedCount ? <em>{rejectedCount}</em> : null}</button>; })}</nav>
-      <div className="rail__bottom"><Pill tone={demo ? "warn" : health?.agents.mode === "live" ? "verified" : "neutral"}>{demo ? "Demo data" : health?.agents.mode === "live" ? "Live agents" : "Fixture agents"}</Pill><small>Indian equity research · paper only</small></div></aside>
+      <div className="rail__bottom"><Pill tone={demo ? "warn" : health?.agents.mode === "live" ? "verified" : "neutral"}>{demo ? "Demo data" : health?.agents.mode === "live" ? "Live agents" : "Fixture agents"}</Pill><ThemeToggle theme={theme} onToggle={toggleTheme} /><small>Indian equity research · paper only</small></div></aside>
     <div className="workspace"><header className="topbar"><button type="button" className="topbar__home" aria-label="Go to home page" onClick={() => setTab("landing")}><Home size={20} /><span>Home</span></button><div className="topbar__intro"><p className="eyebrow">RESEARCH WORKSPACE / {NAV.find(item => item.id === tab)?.label.toUpperCase()}</p><h1>{tab === "research" ? "Research desk" : NAV.find(item => item.id === tab)?.label}</h1></div>
       <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
       {settingsOpen ? <div className="settings-popover"><label htmlFor="gemini-api-key">Gemini API key (optional)</label><input id="gemini-api-key" type="password" autoComplete="off" value={geminiApiKey} onChange={event => setGeminiApiKey(event.target.value)} placeholder="Paste a Gemini API key" /><p>Held in this tab only. Sent for new research and shock reruns; cleared on reload.</p></div> : null}</header>

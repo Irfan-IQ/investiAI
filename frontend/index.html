@@ -4,9 +4,24 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      /* Resolve the theme before any CSS loads to avoid a flash of the wrong palette. */
+      (function () {
+        try {
+          var stored = localStorage.getItem("investiai-theme");
+          var prefers = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var theme = stored === "dark" || stored === "light" ? stored : prefers ? "dark" : "light";
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch (_) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
     <style>
       html { background: #f7f4ff; }
+      html[data-theme="dark"] { background: #0e0c1a; }
       #intro-prepaint { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 22% 24%, #c7b8ff88, transparent 42%), radial-gradient(circle at 78% 68%, #a8dcff99, transparent 43%), #f7f4ff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+      html[data-theme="dark"] #intro-prepaint { background: radial-gradient(circle at 22% 24%, #3b2b70aa, transparent 42%), radial-gradient(circle at 78% 68%, #2d4e78aa, transparent 43%), #0e0c1a; }
       #intro-prepaint .prepaint-mark { width: 80px; height: 80px; border-radius: 23px; display: grid; place-items: center; background: linear-gradient(135deg, #5c4bd9, #9259ed 53%, #4ac6d5); box-shadow: 0 18px 45px #7056ca33; opacity: .38; transform: translateY(-70px); }
       #intro-prepaint .prepaint-line { position: relative; width: 48px; height: 26px; border-bottom: 3px solid #fff; transform: translateY(-5px); }
       #intro-prepaint .prepaint-line::after { content: ""; position: absolute; left: 5px; top: 12px; width: 36px; height: 14px; border-top: 3px solid #fff; border-radius: 50%; transform: rotate(-7deg); }
