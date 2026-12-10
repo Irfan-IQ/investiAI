@@ -174,9 +174,10 @@ frontend/src/
 | POST | `/api/research/runs` | Start a research run (`{ticker, gemini_api_key?}`) |
 | GET | `/api/research/runs` | Recent runs |
 | GET | `/api/research/runs/{id}` | One run |
-| POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?, gemini_api_key?}`) |
+| POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?, portfolio_id?, gemini_api_key?}`) |
 | POST | `/api/portfolio` | Build a paper portfolio (`{run_ids, virtual_capital?, constraints?}`) |
 | POST | `/api/portfolio/stress` | Re-stress a portfolio |
+| POST | `/api/portfolio/{id}/monitor` | Record a later provider-dated close and update paper NAV drawdown |
 | GET | `/api/portfolio/{id}` | One portfolio |
 
 Creation and shock requests wait for the terminal snapshot and return HTTP 200. Inspect
@@ -190,6 +191,29 @@ match verified provider text and any supplied URL must match its source. Quarant
 are linked to the submission through `origin_id`. The diff compares evidence hashes,
 baseline probability and annualised volatility over 20 sessions. A missing value means
 the corresponding comparison is unavailable. Portfolio stress is a separate operation.
+
+Supply `portfolio_id` from a portfolio built with the parent run to receive
+`portfolio_reassessment`. It contains complete `previous` and `current` portfolio
+snapshots, including holdings, sector exposure, risk metrics, violations and the same
+stress assumptions. A verified event proposes a new constrained paper allocation using
+the statistical forecast from the fresh run. The labelled hypothetical scenario estimate
+does not determine weights. A quarantined event returns the identical existing portfolio
+as both snapshots and creates no new allocation. The previous portfolio remains stored.
+
+`POST /api/portfolio/{id}/monitor` fetches a complete, later adjusted close for every
+holding. It adds a provider-dated paper NAV mark and updates `observed_drawdown`; same-day
+or missing closes are rejected. This is observed **paper** performance after creation,
+not a broker track record. `simulated_drawdown` is a hindsight back-simulation of current
+weights, while stress results are hypothetical asset shocks. A paper drawdown beyond the
+configured threshold blocks new risk in a subsequent verified-event reassessment, leaving
+the proposed portfolio in cash. No orders are executed. The UI calls the monitor
+endpoint and passes `portfolio_id` with its shock request to display these results.
+
+The forecast diagnostics now include historical stock versus NIFTY 50 returns, training
+and validation rates, mean holdout probability, calibration gap and Brier comparisons.
+The horizon-sized purge remains in
+place. Overlapping labels and single-holdout model selection limit calibration claims;
+`backtested` is not a claim of statistical calibration.
 
 Unknown tickers return 400, missing resources 404, unfinished shock parents 409,
 oversized submissions 413, and invalid request fields 422. Interactive request and
@@ -270,7 +294,8 @@ still cannot publish an uncited or mis-cited claim.
 price history against the benchmark. A verified policy-rate change moves the discount rate
 for *every* listed company, so its effect on one stock *relative to the index* is not
 determined by the event; the baseline is left alone and the reasoning is published. A
-verified company-specific event (earnings, a regulatory penalty, an order win) does shift a
+verified company-specific event with clear direction (earnings, a regulatory decision,
+or a contract outcome) can shift a
 **separately labelled, explicitly hypothetical scenario estimate** by a declared
 assumption, never the statistical baseline. Scenario rules live in
 `services/forecasting/scenario.py`.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CompanyInfo, HealthResponse, ResearchRun } from "./types/contracts";
+import type { CompanyInfo, HealthResponse, Portfolio, ResearchRun } from "./types/contracts";
 import { ApiError, api } from "./services/api";
 import { Disclosure, ErrorBox, Spinner } from "./components/common";
 import { TabPanel, Tabs } from "./components/Tabs";
@@ -58,6 +58,7 @@ export default function App() {
   const [booting, setBooting] = useState(true);
 
   const [run, setRun] = useState<ResearchRun | null>(null);
+  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -191,10 +192,11 @@ export default function App() {
               <AgentDebate run={run} />
             </TabPanel>
             <TabPanel id="portfolio" idPrefix="desk" active={tab === "portfolio"}>
-              <PaperPortfolio runs={runs} />
+              <PaperPortfolio runs={runs} portfolio={portfolio} onPortfolioUpdated={setPortfolio} />
             </TabPanel>
             <TabPanel id="shock" idPrefix="desk" active={tab === "shock"}>
-              <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()} />
+              <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()}
+                portfolio={portfolio} onPortfolioUpdated={setPortfolio} />
             </TabPanel>
           </main>
         </>

@@ -74,13 +74,14 @@ export const api = {
 
   getRun: (runId: string) => request<ResearchRun>(`/api/research/runs/${runId}`),
 
-  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string, geminiApiKey?: string) =>
+  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string, geminiApiKey?: string, portfolioId?: string) =>
     request<ShockResponse>(`/api/research/runs/${runId}/shock`, {
       method: "POST",
       body: JSON.stringify({
         text,
         source_url: sourceUrl?.trim() ? sourceUrl.trim() : null,
         event_type: eventType?.trim() ? eventType.trim() : null,
+        portfolio_id: portfolioId ?? null,
         ...(geminiApiKey ? { gemini_api_key: geminiApiKey } : {}),
       }),
     }),
@@ -104,6 +105,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ portfolio_id: portfolioId, shocks }),
     }),
+
+  monitorPortfolio: (portfolioId: string) =>
+    request<Portfolio>(`/api/portfolio/${portfolioId}/monitor`, { method: "POST" }),
 };
 
 export type { StressResult };

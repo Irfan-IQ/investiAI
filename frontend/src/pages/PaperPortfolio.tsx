@@ -14,6 +14,8 @@ import {
 
 interface Props {
   runs: ResearchRun[];
+  portfolio: Portfolio | null;
+  onPortfolioUpdated: (portfolio: Portfolio) => void;
 }
 
 const EXTRA_SHOCKS = [
@@ -21,11 +23,10 @@ const EXTRA_SHOCKS = [
   { label: "Severe drawdown 30%", market_shock: -0.3 },
 ];
 
-export function PaperPortfolio({ runs }: Props) {
+export function PaperPortfolio({ runs, portfolio, onPortfolioUpdated }: Props) {
   const [selectedRuns, setSelectedRuns] = useState<string[]>([]);
   const [capital, setCapital] = useState(100000);
   const [threshold, setThreshold] = useState(50);
-  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +45,7 @@ export function PaperPortfolio({ runs }: Props) {
     setBusy(true);
     setError(null);
     try {
-      setPortfolio(
+      onPortfolioUpdated(
         await api.buildPortfolio(selectedRuns, capital, {
           max_position_weight: 0.2,
           max_sector_weight: 0.35,
@@ -66,9 +67,22 @@ export function PaperPortfolio({ runs }: Props) {
     setBusy(true);
     setError(null);
     try {
-      setPortfolio(await api.stressPortfolio(portfolio.id, EXTRA_SHOCKS));
+      onPortfolioUpdated(await api.stressPortfolio(portfolio.id, EXTRA_SHOCKS));
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Stress test failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function monitor() {
+    if (!portfolio) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onPortfolioUpdated(await api.monitorPortfolio(portfolio.id));
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Paper NAV monitoring failed.");
     } finally {
       setBusy(false);
     }
@@ -147,11 +161,14 @@ export function PaperPortfolio({ runs }: Props) {
       </Card>
 
       {busy ? <Spinner label="Applying constraints and stress tests…" /> : null}
-      {error ? <ErrorBox message={error} onRetry={build} /> : null}
+      {error ? <ErrorBox message={error} /> : null}
 
       {portfolio ? (
         <>
           <Card title="Risk metrics">
+            <button type="button" className="btn btn--small" onClick={monitor} disabled={busy}>
+              Check later market close
+            </button>
             <div className="metric-row">
               <div className="metric">
                 <span className="metric__label">Invested</span>
@@ -189,7 +206,7 @@ export function PaperPortfolio({ runs }: Props) {
                 <dt>Observed drawdown</dt>
                 <dd>
                   {portfolio.risk_metrics.observed_drawdown === null
-                    ? "none: no live track record"
+                    ? "none: no later paper marks"
                     : formatPercent(portfolio.risk_metrics.observed_drawdown, 1)}
                 </dd>
               </div>
@@ -200,6 +217,9 @@ export function PaperPortfolio({ runs }: Props) {
             </dl>
             {portfolio.risk_metrics.simulated_drawdown_note ? (
               <p className="muted small">{portfolio.risk_metrics.simulated_drawdown_note}</p>
+            ) : null}
+            {portfolio.risk_metrics.observed_drawdown_note ? (
+              <p className="muted small">{portfolio.risk_metrics.observed_drawdown_note}</p>
             ) : null}
             {portfolio.violations.length ? (
               <div className="notice notice--warn">

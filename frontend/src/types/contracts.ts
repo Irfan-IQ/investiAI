@@ -111,6 +111,17 @@ export interface ForecastDiagnostics {
   base_rate: number | null;
   brier_score: number | null;
   baseline_brier_score: number | null;
+  model_brier_score: number | null;
+  training_rows: number | null;
+  validation_rows: number | null;
+  training_positive_rate: number | null;
+  validation_positive_rate: number | null;
+  validation_mean_probability: number | null;
+  validation_calibration_gap: number | null;
+  stock_lookback_return: number | null;
+  benchmark_lookback_return: number | null;
+  relative_lookback_return: number | null;
+  uncertainty_note: string | null;
   validation_scheme: string | null;
   purge_trading_days: number | null;
 }
@@ -134,6 +145,7 @@ export interface Forecast {
 export interface ScenarioAdjustment {
   id: string;
   label: string;
+  direction: "positive" | "negative" | "ambiguous";
   rationale: string;
   rule_applied: string;
   baseline_probability: number | null;
@@ -226,6 +238,7 @@ export interface ShockResponse {
   diff: RunDiff;
   previous_run: ResearchRun;
   item: FeedItem;
+  portfolio_reassessment: PortfolioReassessment | null;
 }
 
 export interface PortfolioConstraints {
@@ -255,6 +268,7 @@ export interface RiskMetrics {
   largest_sector_weight: number;
   concentration_hhi: number;
   observed_drawdown: number | null;
+  observed_drawdown_note: string | null;
   simulated_drawdown: number | null;
   simulated_drawdown_note: string | null;
   drawdown_breached: boolean;
@@ -274,6 +288,18 @@ export interface StressResult {
   note: string;
 }
 
+export interface StressShock {
+  label: string;
+  ticker_shocks: Record<string, number>;
+  market_shock: number | null;
+}
+
+export interface PaperNavMark {
+  as_of: string;
+  value: number;
+  provider: string;
+}
+
 export interface Portfolio {
   id: string;
   virtual_capital: number;
@@ -284,8 +310,20 @@ export interface Portfolio {
   risk_metrics: RiskMetrics;
   violations: ConstraintViolation[];
   stress_results: StressResult[];
+  stress_shocks: StressShock[];
+  run_ids: string[];
+  previous_portfolio_id: string | null;
+  paper_starting_capital: number | null;
+  paper_nav_history: PaperNavMark[];
   notes: string[];
   as_of: string;
+}
+
+export interface PortfolioReassessment {
+  event_accepted: boolean;
+  previous: Portfolio;
+  current: Portfolio;
+  explanation: string[];
 }
 
 export interface CompanyInfo {

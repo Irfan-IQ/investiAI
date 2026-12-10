@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import pandas as pd
+from datetime import datetime, timezone
 
 from app.config import Settings
 from app.schemas.common import utc_now
@@ -16,6 +17,7 @@ from app.schemas.portfolio import (
     Holding,
     Portfolio,
     PortfolioConstraints,
+    PaperNavMark,
     RiskMetrics,
     StressResult,
     StressShock,
@@ -43,6 +45,8 @@ class PortfolioService:
         constraints: PortfolioConstraints | None = None,
         price_history: pd.DataFrame | None = None,
         observed_nav: pd.Series | None = None,
+        paper_nav_history: list[PaperNavMark] | None = None,
+        paper_starting_capital: float | None = None,
         shocks: list[StressShock] | None = None,
     ) -> Portfolio:
         capital = self._settings.virtual_capital if virtual_capital is None else virtual_capital
@@ -56,6 +60,10 @@ class PortfolioService:
             max_sector=limits.max_sector_weight,
             min_cash=limits.min_cash_weight,
             min_probability=limits.min_probability,
+        )
+        history = list(paper_nav_history or [])
+        observed_nav = observed_nav if observed_nav is not None else (
+            pd.Series([point.value for point in history]) if history else None
         )
         observed_drawdown = max_drawdown(observed_nav) if observed_nav is not None else None
         observed_breach = bool(
@@ -123,6 +131,11 @@ class PortfolioService:
             largest_sector_weight=round(max(sector_exposure.values(), default=0.0), 6),
             concentration_hhi=round(sum(h.weight**2 for h in holdings), 6),
             observed_drawdown=observed_drawdown,
+            observed_drawdown_note=(
+                "Peak-to-trough of provider-dated paper NAV marks after creation; "
+                "not a live traded portfolio return."
+                if observed_drawdown is not None else None
+            ),
             simulated_drawdown=simulated_drawdown,
             simulated_drawdown_note=simulated_note,
             drawdown_breached=drawdown_breached,
@@ -136,9 +149,10 @@ class PortfolioService:
                 "risk-increasing allocations are flagged and should be restricted."
             )
 
+        selected_shocks = list(shocks) if shocks is not None else list(DEFAULT_SHOCKS)
         stress_results: list[StressResult] = [
             apply_stress(holdings, shock, virtual_capital=capital)
-            for shock in (shocks or list(DEFAULT_SHOCKS))
+            for shock in selected_shocks
         ]
 
         notes.append(
@@ -155,9 +169,72 @@ class PortfolioService:
             risk_metrics=risk,
             violations=violations,
             stress_results=stress_results,
+            stress_shocks=selected_shocks,
+            run_ids=list(dict.fromkeys(c.run_id for c in candidates if c.run_id)),
+            paper_nav_history=history,
+            paper_starting_capital=paper_starting_capital if paper_starting_capital is not None else capital,
             notes=notes,
             as_of=utc_now(),
         )
+
+    def reassess(
+        self, previous: Portfolio, candidates: list[Candidate],
+        *, price_history: pd.DataFrame | None = None,
+    ) -> Portfolio:
+        """Propose a new constrained paper allocation using trusted forecast inputs."""
+        path = pd.Series([
+            previous.paper_starting_capital or previous.virtual_capital,
+            *[point.value for point in previous.paper_nav_history],
+        ]) if previous.paper_nav_history else None
+        capital = previous.paper_nav_history[-1].value if previous.paper_nav_history else previous.virtual_capital
+        updated = self.build(
+            candidates, virtual_capital=capital, constraints=previous.constraints,
+            price_history=price_history, observed_nav=path,
+            paper_nav_history=previous.paper_nav_history,
+            paper_starting_capital=previous.paper_starting_capital or previous.virtual_capital,
+            shocks=previous.stress_shocks or None,
+        )
+        updated.previous_portfolio_id = previous.id
+        updated.notes.append("Proposed paper reassessment only; existing holdings were not traded.")
+        return updated
+
+    def record_paper_mark(
+        self, portfolio: Portfolio, *, as_of: datetime,
+        closing_prices: dict[str, float], provider: str,
+    ) -> Portfolio:
+        """Mark existing paper holdings at a later close and update observed risk."""
+        date = as_of.astimezone(timezone.utc) if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)
+        last_date = portfolio.paper_nav_history[-1].as_of if portfolio.paper_nav_history else portfolio.as_of
+        if date.date() <= last_date.date():
+            raise ValueError("paper mark requires a later market session")
+        value = portfolio.cash
+        for holding in portfolio.holdings:
+            price = closing_prices.get(holding.ticker)
+            if price is None or not math.isfinite(price) or price <= 0:
+                raise ValueError(f"missing or invalid closing price for {holding.ticker}")
+            value += holding.shares * price
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("paper NAV must be positive and finite")
+        marks = [*portfolio.paper_nav_history, PaperNavMark(as_of=date, value=round(value, 2), provider=provider)]
+        path = pd.Series([portfolio.paper_starting_capital or portfolio.virtual_capital,
+                          *[point.value for point in marks]])
+        observed = max_drawdown(path)
+        risk = portfolio.risk_metrics.model_copy(update={
+            "observed_drawdown": observed,
+            "observed_drawdown_note": "Peak-to-trough of delayed-close paper marks since creation; no trades were executed.",
+            "drawdown_breached": portfolio.risk_metrics.drawdown_breached or bool(
+                observed is not None and abs(observed) > portfolio.constraints.drawdown_intervention
+            ),
+        })
+        violations = [v for v in portfolio.violations if v.constraint != "drawdown_intervention"]
+        violations.extend(v for v in self._check(
+            portfolio.holdings, portfolio.sector_exposure, risk.cash_weight,
+            portfolio.constraints, risk,
+        ) if v.constraint == "drawdown_intervention")
+        return portfolio.model_copy(update={
+            "paper_nav_history": marks, "risk_metrics": risk, "violations": violations,
+            "notes": [*portfolio.notes, f"Paper NAV marked from {provider} close on {date.date()}; no trade executed."],
+        })
 
     def _check(
         self,

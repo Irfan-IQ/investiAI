@@ -202,3 +202,45 @@ class TestScenarioOverlay:
 
     def test_no_scenario_without_new_evidence(self, settings: Settings) -> None:
         assert build_scenario(forecast=self._baseline(settings), new_evidence=[]) is None
+
+    @pytest.mark.parametrize("passage,direction", [
+        ("SEBI approved the company's merger.", "positive"),
+        ("The court overturned the penalty imposed on the company.", "positive"),
+        ("SEBI fined the company for non-compliance.", "negative"),
+        ("SEBI is reviewing the company's application.", "ambiguous"),
+        ("The company lost a major contract after a client cancelled the order.", "negative"),
+        ("Quarterly earnings beat estimates but guidance was cut.", "ambiguous"),
+    ])
+    def test_direction_comes_from_verified_outcome_not_category(
+        self, settings: Settings, passage: str, direction: str
+    ) -> None:
+        baseline = self._baseline(settings)
+        scenario = build_scenario(forecast=baseline, new_evidence=[verified_evidence(passage)])
+        assert scenario is not None
+        assert scenario.direction == direction
+        if direction == "ambiguous":
+            assert scenario.scenario_probability == baseline.probability
+
+    def test_unverified_evidence_cannot_create_scenario(self, settings: Settings) -> None:
+        item = verified_evidence("The company won a major contract.")
+        item.verification_status = VerificationStatus.UNVERIFIED
+        assert build_scenario(forecast=self._baseline(settings), new_evidence=[item]) is None
+
+    def test_diagnostics_compare_holdout_and_benchmark(self, settings: Settings) -> None:
+        forecast = self._baseline(settings)
+        diagnostics = forecast.diagnostics
+        assert diagnostics.purge_trading_days == settings.forecast_horizon_trading_days
+        assert diagnostics.training_rows is not None
+        assert diagnostics.validation_rows is not None
+        assert diagnostics.training_positive_rate is not None
+        assert diagnostics.validation_positive_rate is not None
+        assert diagnostics.validation_mean_probability is not None
+        assert diagnostics.validation_calibration_gap == pytest.approx(
+            round(abs(diagnostics.validation_mean_probability - diagnostics.validation_positive_rate), 4),
+            abs=1e-4,
+        )
+        assert diagnostics.benchmark_lookback_return is not None
+        assert diagnostics.relative_lookback_return == pytest.approx(
+            round(diagnostics.stock_lookback_return - diagnostics.benchmark_lookback_return, 4), abs=1e-4
+        )
+        assert "overlap" in diagnostics.uncertainty_note.lower()

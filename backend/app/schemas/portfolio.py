@@ -44,6 +44,7 @@ class RiskMetrics(BaseModel):
     # null until the portfolio has actually been held. It is not the same number as
     # simulated_drawdown below.
     observed_drawdown: float | None = None
+    observed_drawdown_note: str | None = None
     simulated_drawdown: float | None = None
     simulated_drawdown_note: str | None = None
     drawdown_breached: bool = False
@@ -69,6 +70,14 @@ class StressResult(BaseModel):
     note: str = "Hypothetical scenario loss, not an observed drawdown."
 
 
+class PaperNavMark(BaseModel):
+    """Value of a paper book at a later, provider-dated close."""
+
+    as_of: datetime
+    value: float = Field(gt=0)
+    provider: str
+
+
 class Portfolio(BaseModel):
     id: str = Field(default_factory=lambda: new_id("pf"))
     virtual_capital: float
@@ -79,5 +88,17 @@ class Portfolio(BaseModel):
     risk_metrics: RiskMetrics
     violations: list[ConstraintViolation] = Field(default_factory=list)
     stress_results: list[StressResult] = Field(default_factory=list)
+    stress_shocks: list[StressShock] = Field(default_factory=list)
+    run_ids: list[str] = Field(default_factory=list)
+    previous_portfolio_id: str | None = None
+    paper_starting_capital: float | None = None
+    paper_nav_history: list[PaperNavMark] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     as_of: datetime = Field(default_factory=utc_now)
+
+
+class PortfolioReassessment(BaseModel):
+    event_accepted: bool
+    previous: Portfolio
+    current: Portfolio
+    explanation: list[str] = Field(default_factory=list)

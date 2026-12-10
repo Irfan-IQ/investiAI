@@ -10,6 +10,7 @@ from app.schemas.agents import AgentReport, Rebuttal, Thesis
 from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
 from app.schemas.evidence import Evidence, QuarantinedItem
 from app.schemas.forecast import Forecast, ScenarioAdjustment
+from app.schemas.portfolio import PortfolioReassessment
 
 
 class MarketObservation(BaseModel):
@@ -154,6 +155,7 @@ class ShockRequest(BaseModel):
     text: str = Field(min_length=1)
     source_url: str | None = Field(default=None, max_length=2048)
     event_type: str | None = Field(default=None, max_length=64)
+    portfolio_id: str | None = Field(default=None, max_length=64)
     gemini_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512, exclude=True)
 
 
@@ -164,3 +166,4 @@ class ShockResponse(BaseModel):
     # The item just submitted, so the client can show how *this* item was handled
     # rather than every item carried forward from earlier reruns.
     item: FeedItem
+    portfolio_reassessment: PortfolioReassessment | None = None

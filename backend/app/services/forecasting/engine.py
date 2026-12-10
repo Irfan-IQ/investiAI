@@ -51,6 +51,15 @@ class ForecastService:
         )
         frame = align(stock, benchmark)
         dataset = build_dataset(frame, horizon)
+        returns = {}
+        if len(frame) >= 2:
+            stock_return = float(frame["stock"].iloc[-1] / frame["stock"].iloc[0] - 1)
+            benchmark_return = float(frame["benchmark"].iloc[-1] / frame["benchmark"].iloc[0] - 1)
+            returns = {
+                "stock_lookback_return": round(stock_return, 4),
+                "benchmark_lookback_return": round(benchmark_return, 4),
+                "relative_lookback_return": round(stock_return - benchmark_return, 4),
+            }
 
         if dataset.size < MIN_LABELLED_ROWS:
             return Forecast(
@@ -71,6 +80,8 @@ class ForecastService:
                     sample_size=dataset.size,
                     positive_cases=dataset.positives,
                     lookback_trading_days=len(frame),
+                    uncertainty_note="Insufficient history; no probability or calibration assessment is available.",
+                    **returns,
                 ),
             )
 
@@ -90,12 +101,14 @@ class ForecastService:
         limitations = [
             "Single-ticker historical frequency; it assumes the past window is "
             "representative of the next one.",
-            "Overlapping 20-session windows make effective sample size smaller than the "
-            "row count suggests.",
+            f"Overlapping {horizon}-session windows make effective sample size smaller "
+            "than the row count suggests.",
             "End-of-day adjusted closes only. Corporate actions are handled by the data "
             "provider and not independently audited.",
             "News and filings do not enter this probability. Verified events are reported "
             "separately as a labelled scenario.",
+            "The model is selected on one chronological holdout; its reported score is not "
+            "an independent post-selection calibration test.",
         ]
 
         if validation and validation["use_model"]:
@@ -112,6 +125,17 @@ class ForecastService:
                 base_rate=round(base_rate, 4),
                 brier_score=round(validation["model_brier"], 4),
                 baseline_brier_score=round(validation["baseline_brier"], 4),
+                model_brier_score=round(validation["model_brier"], 4),
+                training_rows=train_end,
+                validation_rows=validation["validation_rows"],
+                training_positive_rate=round(validation["training_rate"], 4),
+                validation_positive_rate=round(validation["validation_rate"], 4),
+                validation_mean_probability=round(validation["model_prediction_mean"], 4),
+                validation_calibration_gap=round(abs(
+                    validation["model_prediction_mean"] - validation["validation_rate"]
+                ), 4),
+                uncertainty_note="Overlapping outcomes and one holdout limit calibration evidence; backtested does not mean calibrated.",
+                **returns,
                 validation_scheme=(
                     f"chronological holdout: {train_end} train rows, "
                     f"{validation['validation_rows']} validation rows"
@@ -133,9 +157,24 @@ class ForecastService:
                 baseline_brier_score=(
                     round(validation["baseline_brier"], 4) if validation else None
                 ),
+                model_brier_score=(
+                    round(validation["model_brier"], 4)
+                    if validation and validation["model_brier"] is not None else None
+                ),
+                training_rows=train_end if validation else None,
+                validation_rows=validation["validation_rows"] if validation else None,
+                training_positive_rate=round(validation["training_rate"], 4) if validation else None,
+                validation_positive_rate=round(validation["validation_rate"], 4) if validation else None,
+                validation_mean_probability=round(validation["training_rate"], 4) if validation else None,
+                validation_calibration_gap=round(abs(
+                    validation["training_rate"] - validation["validation_rate"]
+                ), 4) if validation else None,
+                uncertainty_note="Historical base rate is a constant estimate, not a calibrated conditional prediction; overlapping windows reduce effective sample size.",
+                **returns,
                 validation_scheme=(
-                    "logistic model did not beat the base rate on the held-out tail; "
-                    "reporting the base rate instead"
+                    "chronological holdout with horizon purge; model unavailable or did "
+                    "not beat the training-only base rate, so the full-sample base rate "
+                    "is reported"
                     if validation
                     else "no holdout evaluated: history too short to split safely"
                 ),
@@ -172,13 +211,26 @@ class ForecastService:
         x_validation = dataset.features.iloc[train_end + horizon :]
         y_validation = dataset.labels.iloc[train_end + horizon :]
 
-        if len(y_validation) < MIN_VALIDATION_ROWS or y_train.nunique() < 2:
+        if len(y_validation) < MIN_VALIDATION_ROWS:
             return None
 
         train_base_rate = float(y_train.mean())
         baseline_brier = brier_score(
             np.full(len(y_validation), train_base_rate), y_validation.to_numpy()
         )
+
+        result = {
+            "use_model": False,
+            "live_probability": None,
+            "model_brier": None,
+            "baseline_brier": baseline_brier,
+            "validation_rows": int(len(y_validation)),
+            "training_rate": train_base_rate,
+            "validation_rate": float(y_validation.mean()),
+            "model_prediction_mean": None,
+        }
+        if y_train.nunique() < 2:
+            return result
 
         model = make_pipeline(
             StandardScaler(),
@@ -188,8 +240,9 @@ class ForecastService:
             model.fit(x_train, y_train)
             predicted = model.predict_proba(x_validation)[:, 1]
         except Exception:
-            return None
+            return result
         model_brier = brier_score(predicted, y_validation.to_numpy())
+        result["model_prediction_mean"] = float(np.mean(predicted))
 
         live_probability: float | None = None
         use_model = model_brier < baseline_brier and latest_row is not None
@@ -205,9 +258,8 @@ class ForecastService:
                 use_model = False
 
         return {
+            **result,
             "use_model": use_model and live_probability is not None,
             "live_probability": live_probability,
             "model_brier": model_brier,
-            "baseline_brier": baseline_brier,
-            "validation_rows": int(len(y_validation)),
         }

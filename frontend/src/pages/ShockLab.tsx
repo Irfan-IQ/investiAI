@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ResearchRun, RunDiff } from "../types/contracts";
+import type { Portfolio, PortfolioReassessment, ResearchRun, RunDiff } from "../types/contracts";
 import { ApiError, api } from "../services/api";
 import {
   Card,
@@ -41,6 +41,8 @@ interface Props {
   run: ResearchRun | null;
   onRunUpdated: (run: ResearchRun) => void;
   geminiApiKey?: string;
+  portfolio: Portfolio | null;
+  onPortfolioUpdated: (portfolio: Portfolio) => void;
 }
 
 function DiffPanel({ diff, run }: { diff: RunDiff; run: ResearchRun }) {
@@ -89,7 +91,7 @@ function DiffPanel({ diff, run }: { diff: RunDiff; run: ResearchRun }) {
   );
 }
 
-export function ShockLab({ run, onRunUpdated, geminiApiKey }: Props) {
+export function ShockLab({ run, onRunUpdated, geminiApiKey, portfolio, onPortfolioUpdated }: Props) {
   const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [eventType, setEventType] = useState("");
@@ -98,6 +100,7 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey }: Props) {
   const [diff, setDiff] = useState<RunDiff | null>(null);
   const [resultRun, setResultRun] = useState<ResearchRun | null>(null);
   const [submittedItemId, setSubmittedItemId] = useState<string | null>(null);
+  const [reassessment, setReassessment] = useState<PortfolioReassessment | null>(null);
 
   if (!run) {
     return (
@@ -112,11 +115,17 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey }: Props) {
     if (!text.trim() || !run) return;
     setBusy(true);
     setError(null);
+    setReassessment(null);
     try {
-      const response = await api.injectShock(run.id, text, sourceUrl, eventType, geminiApiKey);
+      const linkedPortfolioId = portfolio?.run_ids.includes(run.id) ? portfolio.id : undefined;
+      const response = await api.injectShock(run.id, text, sourceUrl, eventType, geminiApiKey, linkedPortfolioId);
       setDiff(response.diff);
       setResultRun(response.run);
       setSubmittedItemId(response.item.id);
+      setReassessment(response.portfolio_reassessment);
+      if (response.portfolio_reassessment?.event_accepted) {
+        onPortfolioUpdated(response.portfolio_reassessment.current);
+      }
       onRunUpdated(response.run);
     } catch (caught) {
       setError(
@@ -204,6 +213,15 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey }: Props) {
           <Card title="Before and after">
             <DiffPanel diff={diff} run={resultRun} />
           </Card>
+          {reassessment ? (
+            <Card title="Paper portfolio reassessment">
+              <p>{reassessment.event_accepted ? "Verified event: constrained paper allocation reassessed." : "Item quarantined: paper allocation unchanged."}</p>
+              <p className="muted small">Before: invested {formatPercent(reassessment.previous.risk_metrics.gross_exposure, 1)}, cash {formatPercent(reassessment.previous.risk_metrics.cash_weight, 1)}. After: invested {formatPercent(reassessment.current.risk_metrics.gross_exposure, 1)}, cash {formatPercent(reassessment.current.risk_metrics.cash_weight, 1)}.</p>
+              <p className="muted small">Stress results: {reassessment.previous.stress_results.map((result, index) => `${result.label} ${formatPercent(result.hypothetical_loss_pct, 1)} → ${formatPercent(reassessment.current.stress_results[index]?.hypothetical_loss_pct ?? null, 1)}`).join("; ")}</p>
+              <p className="muted small">Observed paper drawdown: {formatPercent(reassessment.current.risk_metrics.observed_drawdown, 1)}. Simulated drawdown: {formatPercent(reassessment.current.risk_metrics.simulated_drawdown, 1)}.</p>
+              {reassessment.explanation.map((line) => <p key={line} className="muted small">{line}</p>)}
+            </Card>
+          ) : null}
           <Card title="How the item you just injected was handled">
             {injectedQuarantine.length ? (
               <QuarantineList items={injectedQuarantine} />

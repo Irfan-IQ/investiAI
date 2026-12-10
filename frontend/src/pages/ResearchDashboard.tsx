@@ -61,10 +61,10 @@ function ForecastExplanation({ run }: { run: ResearchRun }) {
           </>
         ) : (
           <>
-            It is marked <strong>unvalidated</strong>: a constant base rate makes the same
-            call every day, so there is nothing to score it against. A conditional model
-            was fitted and tested, and it did not beat this base rate out of sample, so it
-            was not used.
+            It is marked <strong>unvalidated</strong> as a conditional prediction. The
+            historical base rate can be scored on a later period, but that score does not
+            establish calibration. The conditional model was not used because it was
+            unavailable or did not beat the base rate on the held-out period.
           </>
         )}
       </p>
@@ -141,6 +141,22 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
             <dd>{diagnostics.baseline_brier_score ?? "not measured"}</dd>
           </div>
           <div>
+            <dt>Holdout outcomes</dt>
+            <dd>{diagnostics.validation_rows ?? "not measured"} windows · {formatPercent(diagnostics.validation_positive_rate, 1)} ahead</dd>
+          </div>
+          <div>
+            <dt>Holdout mean probability</dt>
+            <dd>{formatPercent(diagnostics.validation_mean_probability, 1)}</dd>
+          </div>
+          <div>
+            <dt>Calibration gap</dt>
+            <dd>{formatPercent(diagnostics.validation_calibration_gap, 1)}</dd>
+          </div>
+          <div>
+            <dt>Historical stock vs benchmark</dt>
+            <dd>{formatPercent(diagnostics.stock_lookback_return, 1)} vs {formatPercent(diagnostics.benchmark_lookback_return, 1)}</dd>
+          </div>
+          <div>
             <dt>Purge</dt>
             <dd>
               {diagnostics.purge_trading_days
@@ -152,6 +168,9 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
       ) : null}
       {diagnostics?.validation_scheme ? (
         <p className="muted small">{diagnostics.validation_scheme}</p>
+      ) : null}
+      {diagnostics?.uncertainty_note ? (
+        <p className="muted small">{diagnostics.uncertainty_note}</p>
       ) : null}
       <details>
         <summary>Limitations ({forecast.limitations.length})</summary>
