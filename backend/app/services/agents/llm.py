@@ -141,13 +141,14 @@ class OpenAIClient(LLMClient):
 
 
 class GeminiClient(LLMClient):
-    """Gemini generateContent adapter; credentials stay in the request header."""
+    """Gemini generateContent adapter with multi-key fallback; credentials stay in the request header."""
 
     def __init__(self, settings: Settings, api_key: str | None = None) -> None:
-        key = api_key or (settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None)
-        if not key:
+        keys = [api_key.strip()] if api_key and api_key.strip() else settings.gemini_keys()
+        if not keys:
             raise LLMError("GEMINI_API_KEY is not configured")
-        self._key = key
+        self._keys = keys
+        self._key = keys[0]
         self._model = settings.gemini_model
         self._timeout = settings.llm_timeout_seconds
         self._max_tokens = min(settings.llm_max_output_tokens, 4096)
@@ -164,18 +165,24 @@ class GeminiClient(LLMClient):
                 "maxOutputTokens": self._max_tokens,
             },
         }
-        body = await _post_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent",
-            payload=payload,
-            headers={"x-goog-api-key": self._key, "content-type": "application/json"},
-            timeout=self._timeout,
-        )
-        try:
-            parts = body["candidates"][0]["content"]["parts"]
-            answer = "\n".join(part["text"] for part in parts if isinstance(part.get("text"), str))
-        except (KeyError, IndexError, TypeError) as exc:
-            raise LLMError("Gemini returned no usable candidate") from exc
-        return _extract_json(answer)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
+        last_error: LLMError | None = None
+        for key in self._keys:
+            try:
+                body = await _post_json(
+                    url,
+                    payload=payload,
+                    headers={"x-goog-api-key": key, "content-type": "application/json"},
+                    timeout=self._timeout,
+                )
+                parts = body["candidates"][0]["content"]["parts"]
+                answer = "\n".join(part["text"] for part in parts if isinstance(part.get("text"), str))
+                return _extract_json(answer)
+            except LLMError as exc:
+                last_error = exc
+            except (KeyError, IndexError, TypeError) as exc:
+                raise LLMError("Gemini returned no usable candidate") from exc
+        raise last_error or LLMError("Gemini request failed")
 
 
 def build_llm_client(settings: Settings) -> LLMClient | None:

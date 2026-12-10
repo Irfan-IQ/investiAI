@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -79,7 +80,9 @@ COMPANY_UNIVERSE: tuple[CompanyInfo, ...] = (
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=(Path(__file__).resolve().parents[1] / ".env", ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     mongodb_uri: SecretStr | None = None
@@ -99,6 +102,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     openai_model: str = "gpt-4o-mini"
     gemini_api_key: SecretStr | None = None
+    gemini_api_key_2: SecretStr | None = None
+    gemini_api_key_3: SecretStr | None = None
+    gemini_api_keys: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: float = 60.0
     llm_max_output_tokens: int = 2000
@@ -132,8 +138,23 @@ class Settings(BaseSettings):
         if self.llm_provider == "openai":
             return bool(self.openai_api_key)
         if self.llm_provider == "gemini":
-            return bool(self.gemini_api_key)
+            return bool(self.gemini_keys())
         return False
+
+    def gemini_keys(self) -> list[str]:
+        """Return configured Gemini API keys in priority order without duplicates."""
+        candidates: list[str] = []
+        for secret in (self.gemini_api_key, self.gemini_api_key_2, self.gemini_api_key_3):
+            if secret:
+                value = secret.get_secret_value().strip()
+                if value:
+                    candidates.append(value)
+        if self.gemini_api_keys:
+            for part in self.gemini_api_keys.get_secret_value().split(","):
+                value = part.strip()
+                if value:
+                    candidates.append(value)
+        return list(dict.fromkeys(candidates))
 
     @property
     def companies(self) -> tuple[CompanyInfo, ...]:

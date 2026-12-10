@@ -44,3 +44,29 @@ def test_server_config_selects_gemini_and_request_secret_is_excluded() -> None:
         ShockRequest(text="example", gemini_api_key="temporary-test-key"),
     ):
         assert "temporary-test-key" not in request.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_gemini_falls_back_across_three_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempted_keys: list[str] = []
+
+    async def fake_post(url, *, payload, headers, timeout):
+        key = headers["x-goog-api-key"]
+        attempted_keys.append(key)
+        if key in {"key-1", "key-2"}:
+            raise LLMError("rate limited")
+        return {"candidates": [{"content": {"parts": [{"text": '{"outlook":"constructive"}'}]}}]}
+
+    monkeypatch.setattr("app.services.agents.llm._post_json", fake_post)
+    settings = Settings(
+        _env_file=None,
+        llm_provider="gemini",
+        gemini_api_key="key-1",
+        gemini_api_key_2="key-2",
+        gemini_api_key_3="key-3",
+    )
+    client = build_llm_client(settings)
+    assert isinstance(client, GeminiClient)
+    result = await client.complete_json("sys", "user")
+    assert result == {"outlook": "constructive"}
+    assert attempted_keys == ["key-1", "key-2", "key-3"]
