@@ -367,7 +367,10 @@ class Settings(BaseSettings):
     # The Vite dev server moves port when 5173 is busy, so allow any localhost port.
     # Credentials are not allowed on CORS requests, so this only exposes local reads.
     cors_origin_regex: str = r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-z0-9-]+\.onrender\.com$"
-    cors_origins: list[str] = ["https://investiai-vguu.onrender.com"]
+    cors_origins: list[str] = [
+        "https://investiai-vguu.onrender.com",
+        "https://investi-ai-tau.vercel.app",
+    ]
 
     @property
     def llm_configured(self) -> bool:
