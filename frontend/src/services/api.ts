@@ -41,9 +41,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (demoMode) return demoRequest<T>(path, init);
   let response: Response;
   try {
+    const headers: Record<string, string> = {};
+    if (init?.body) headers["Content-Type"] = "application/json";
     response = await fetch(`${BASE_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
     });
   } catch {
     activateDemoMode();

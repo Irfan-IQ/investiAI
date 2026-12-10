@@ -38,15 +38,10 @@ def create_app() -> FastAPI:
         return await call_next(request)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_origin_regex=(
-            r"^https://[a-z0-9-]+\.onrender\.com$"
-            if settings.app_environment == "production"
-            else settings.cors_origin_regex
-        ),
+        allow_origins=["*"],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
