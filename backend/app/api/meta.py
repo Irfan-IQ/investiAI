@@ -82,5 +82,12 @@ def health(settings: Settings = Depends(get_settings), repository: ResearchRepos
 
 
 @router.get("/companies", response_model=list[CompanyInfo])
-def companies(settings: Settings = Depends(get_settings)) -> list[CompanyInfo]:
-    return list(settings.companies)
+def companies(q: str | None = None, settings: Settings = Depends(get_settings)) -> list[CompanyInfo]:
+    items = list(settings.companies)
+    if q and q.strip():
+        needle = q.strip().lower()
+        items = [
+            c for c in items
+            if needle in c.ticker.lower() or needle in c.name.lower() or needle in c.sector.lower()
+        ]
+    return items
