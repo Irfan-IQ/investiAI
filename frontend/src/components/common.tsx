@@ -1,12 +1,15 @@
 import { useId } from "react";
 import type { ReactNode } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import type { Mode, ValidationStatus, VerificationStatus } from "../types/contracts";
+import { SignalLine, Skeleton } from "./ui";
 
 export function Spinner({ label }: { label: string }) {
+  const reduce = useReducedMotion();
   return (
     <div className="state" role="status">
-      <span className="spinner" aria-hidden="true" />
-      <span>{label}</span>
+      <motion.span className="spinner" aria-hidden="true" animate={reduce ? undefined : { rotate: 360 }} transition={{ duration: 0.8, ease: "linear", repeat: Infinity }} />
+      <span>{label}</span><div className="state-skeleton" aria-hidden="true"><Skeleton /><Skeleton /></div>
     </div>
   );
 }
@@ -28,6 +31,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
     <div className="state state--empty">
+      <SignalLine className="state--empty__signal" />
       <strong>{title}</strong>
       {hint ? <span>{hint}</span> : null}
     </div>
@@ -95,15 +99,19 @@ export function Card({
   children: ReactNode;
 }) {
   const headingId = useId();
+  const reduce = useReducedMotion();
   return (
-    <section className="card" aria-labelledby={headingId}>
+    <motion.section className="card" aria-labelledby={headingId}
+      initial={reduce ? false : { opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.08 }}
+      transition={{ duration: 0.36 }}>
       <div className="card__header">
         <h2 id={headingId}>{title}</h2>
         {action}
       </div>
       {subtitle ? <p className="card__subtitle muted small">{subtitle}</p> : null}
       {children}
-    </section>
+    </motion.section>
   );
 }
 

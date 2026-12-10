@@ -96,6 +96,7 @@ export interface Thesis {
   id: string;
   summary: string;
   beginner_explanation: string;
+  beginner_explanation_hi?: string | null;
   key_disagreements: string[];
   uncertainty: string;
   supporting_claims: Claim[];
@@ -111,6 +112,17 @@ export interface ForecastDiagnostics {
   base_rate: number | null;
   brier_score: number | null;
   baseline_brier_score: number | null;
+  model_brier_score: number | null;
+  training_rows: number | null;
+  validation_rows: number | null;
+  training_positive_rate: number | null;
+  validation_positive_rate: number | null;
+  validation_mean_probability: number | null;
+  validation_calibration_gap: number | null;
+  stock_lookback_return: number | null;
+  benchmark_lookback_return: number | null;
+  relative_lookback_return: number | null;
+  uncertainty_note: string | null;
   validation_scheme: string | null;
   purge_trading_days: number | null;
 }
@@ -121,6 +133,7 @@ export interface Forecast {
   benchmark: string;
   horizon_trading_days: number;
   probability: number | null;
+  direction: "outperform" | "underperform" | "undetermined" | "unavailable";
   method: string;
   calibration_status: CalibrationStatus;
   as_of: string;
@@ -134,6 +147,7 @@ export interface Forecast {
 export interface ScenarioAdjustment {
   id: string;
   label: string;
+  direction: "positive" | "negative" | "ambiguous";
   rationale: string;
   rule_applied: string;
   baseline_probability: number | null;
@@ -201,6 +215,12 @@ export interface ResearchRun {
   warnings: string[];
   stages: StageStatus[];
   previous_run_id: string | null;
+  filing_urls: string[];
+  debate_fingerprint: string | null;
+  dependency_graph: DependencyGraph | null;
+  confidence: ConfidenceDiagnostics | null;
+  execution_metrics: ExecutionMetrics;
+  audit_events: AuditEvent[];
   created_at: string;
   updated_at: string;
   disclosure: string;
@@ -226,6 +246,91 @@ export interface ShockResponse {
   diff: RunDiff;
   previous_run: ResearchRun;
   item: FeedItem;
+  portfolio_reassessment: PortfolioReassessment | null;
+  counterfactual: ShockCounterfactual | null;
+}
+
+export interface SourcePassage {
+  evidence_id: string;
+  source_url: string | null;
+  document_title: string;
+  passage: string;
+  locator: Locator;
+  content_hash: string;
+  verification_status: VerificationStatus;
+}
+
+export interface ClaimDependency {
+  claim_id: string;
+  claim_text: string;
+  originating_agent: AgentRole;
+  sources: SourcePassage[];
+  downstream_ids: string[];
+}
+
+export interface DependencyGraph {
+  claims: ClaimDependency[];
+  forecast_evidence_ids: string[];
+  scenario_evidence_ids: string[];
+  note: string;
+}
+
+export interface ConfidenceDiagnostics {
+  assessment: string;
+  abstain: boolean;
+  verified_documents: number;
+  quarantined_items: number;
+  independent_publishers: number;
+  stale_or_undated_documents: number;
+  opposing_outlooks: boolean;
+  calibration_status: string | null;
+  conflicting_evidence_ids: string[];
+  reasons: string[];
+  note: string;
+}
+
+export interface ExecutionMetrics {
+  elapsed_ms: number;
+  debate_cache_hit: boolean;
+  llm_requests: number;
+  estimated_tokens: number;
+  note: string;
+}
+
+export interface AuditEvent {
+  run_id: string | null;
+  at: string;
+  stage: string;
+  decision: string;
+  detail: string;
+  evidence_ids: string[];
+}
+
+export interface EvidenceImpact {
+  run_id: string;
+  evidence_id: string;
+  claim_ids: string[];
+  thesis_may_depend: boolean;
+  forecast_depends: boolean;
+  scenario_depends: boolean;
+  portfolio_ids: string[];
+  note: string;
+}
+
+export interface ShockPath {
+  label: string;
+  research_run_id: string;
+  statistical_probability: number | null;
+  hypothetical_scenario_probability: number | null;
+  portfolio_id: string | null;
+}
+
+export interface ShockCounterfactual {
+  accepted_path: ShockPath | null;
+  rejected_path: ShockPath | null;
+  affected_evidence_ids: string[];
+  affected_position_tickers: string[];
+  limitations: string[];
 }
 
 export interface PortfolioConstraints {
@@ -255,6 +360,7 @@ export interface RiskMetrics {
   largest_sector_weight: number;
   concentration_hhi: number;
   observed_drawdown: number | null;
+  observed_drawdown_note: string | null;
   simulated_drawdown: number | null;
   simulated_drawdown_note: string | null;
   drawdown_breached: boolean;
@@ -274,6 +380,18 @@ export interface StressResult {
   note: string;
 }
 
+export interface StressShock {
+  label: string;
+  ticker_shocks: Record<string, number>;
+  market_shock: number | null;
+}
+
+export interface PaperNavMark {
+  as_of: string;
+  value: number;
+  provider: string;
+}
+
 export interface Portfolio {
   id: string;
   virtual_capital: number;
@@ -284,8 +402,20 @@ export interface Portfolio {
   risk_metrics: RiskMetrics;
   violations: ConstraintViolation[];
   stress_results: StressResult[];
+  stress_shocks: StressShock[];
+  run_ids: string[];
+  previous_portfolio_id: string | null;
+  paper_starting_capital: number | null;
+  paper_nav_history: PaperNavMark[];
   notes: string[];
   as_of: string;
+}
+
+export interface PortfolioReassessment {
+  event_accepted: boolean;
+  previous: Portfolio;
+  current: Portfolio;
+  explanation: string[];
 }
 
 export interface CompanyInfo {

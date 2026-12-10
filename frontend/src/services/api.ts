@@ -1,5 +1,8 @@
 import type {
   CompanyInfo,
+  DependencyGraph,
+  EvidenceImpact,
+  AuditEvent,
   HealthResponse,
   Portfolio,
   PortfolioConstraints,
@@ -9,6 +12,18 @@ import type {
 } from "../types/contracts";
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+let demoMode = import.meta.env.VITE_USE_MOCKS === "true" || new URLSearchParams(window.location.search).get("demo") === "1";
+export const isDemoMode = () => demoMode;
+function activateDemoMode() {
+  if (demoMode) return;
+  demoMode = true;
+  window.dispatchEvent(new Event("investiai:demo-mode"));
+}
+
+async function demoRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const { mockRequest } = await import("./mocks");
+  return mockRequest<T>(path, init);
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -23,6 +38,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (demoMode) return demoRequest<T>(path, init);
   let response: Response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
@@ -30,11 +46,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
   } catch {
-    throw new ApiError(
-      0,
-      "network_unreachable",
-      `Cannot reach the research API at ${BASE_URL}. Is the backend running?`,
-    );
+    activateDemoMode();
+    return demoRequest<T>(path, init);
   }
 
   if (!response.ok) {
@@ -64,23 +77,34 @@ export const api = {
 
   companies: () => request<CompanyInfo[]>("/api/companies"),
 
-  createRun: (ticker: string) =>
+  createRun: (ticker: string, geminiApiKey?: string) =>
     request<ResearchRun>("/api/research/runs", {
       method: "POST",
-      body: JSON.stringify({ ticker }),
+      body: JSON.stringify({ ticker, ...(geminiApiKey ? { gemini_api_key: geminiApiKey } : {}) }),
     }),
 
   listRuns: () => request<ResearchRun[]>("/api/research/runs"),
 
   getRun: (runId: string) => request<ResearchRun>(`/api/research/runs/${runId}`),
 
-  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string) =>
+  getResearchGraph: (runId: string) =>
+    request<DependencyGraph>(`/api/research/runs/${runId}/graph`),
+
+  getResearchAudit: (runId: string) =>
+    request<AuditEvent[]>(`/api/research/runs/${runId}/audit`),
+
+  getEvidenceImpact: (runId: string, evidenceId: string, portfolioId?: string) =>
+    request<EvidenceImpact>(`/api/research/runs/${runId}/impact/${evidenceId}${portfolioId ? `?portfolio_id=${encodeURIComponent(portfolioId)}` : ""}`),
+
+  injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string, geminiApiKey?: string, portfolioId?: string) =>
     request<ShockResponse>(`/api/research/runs/${runId}/shock`, {
       method: "POST",
       body: JSON.stringify({
         text,
         source_url: sourceUrl?.trim() ? sourceUrl.trim() : null,
         event_type: eventType?.trim() ? eventType.trim() : null,
+        portfolio_id: portfolioId ?? null,
+        ...(geminiApiKey ? { gemini_api_key: geminiApiKey } : {}),
       }),
     }),
 
@@ -103,6 +127,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ portfolio_id: portfolioId, shocks }),
     }),
+
+  monitorPortfolio: (portfolioId: string) =>
+    request<Portfolio>(`/api/portfolio/${portfolioId}/monitor`, { method: "POST" }),
 };
 
 export type { StressResult };

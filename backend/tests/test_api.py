@@ -46,6 +46,38 @@ class TestMeta:
 
 
 class TestResearchRoutes:
+    def test_request_gemini_key_selects_isolated_pipeline_without_persisting_key(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, settings: Settings,
+        repository: InMemoryResearchRepository,
+    ) -> None:
+        from app.api import research
+        from app.services.agents.llm import GeminiClient
+
+        selected = []
+
+        def fake_make_pipeline(received_settings, received_repository, llm):
+            assert received_settings is settings
+            assert received_repository is repository
+            assert isinstance(llm, GeminiClient)
+            selected.append(llm.name)
+            return build_pipeline(settings, repository)
+
+        monkeypatch.setattr(research, "make_pipeline", fake_make_pipeline)
+        created = client.post(
+            "/api/research/runs",
+            json={"ticker": "TCS.NS", "gemini_api_key": "temporary-test-key"},
+        )
+        assert created.status_code == 200
+        run = created.json()
+        shocked = client.post(
+            f"/api/research/runs/{run['id']}/shock",
+            json={"text": "Unverified report", "gemini_api_key": "temporary-test-key"},
+        )
+        assert shocked.status_code == 200
+        assert selected == ["gemini:gemini-2.5-flash", "gemini:gemini-2.5-flash"]
+        assert "temporary-test-key" not in created.text + shocked.text
+        assert "temporary-test-key" not in repository.get_run(run["id"]).model_dump_json()
+
     def test_create_and_fetch_a_run(self, client: TestClient) -> None:
         created = client.post("/api/research/runs", json={"ticker": "TCS.NS"})
         assert created.status_code == 200
@@ -132,6 +164,20 @@ class TestResearchRoutes:
 
 
 class TestPortfolioRoutes:
+    def test_rejected_shock_exposes_unchanged_portfolio_reassessment(self, client: TestClient) -> None:
+        run = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
+        portfolio = client.post("/api/portfolio", json={"run_ids": [run["id"]]}).json()
+        response = client.post(
+            f"/api/research/runs/{run['id']}/shock",
+            json={"text": "Unsourced fraud rumour", "portfolio_id": portfolio["id"]},
+        )
+        assert response.status_code == 200
+        reassessment = response.json()["portfolio_reassessment"]
+        assert reassessment["event_accepted"] is False
+        assert reassessment["previous"]["id"] == reassessment["current"]["id"] == portfolio["id"]
+        for field in ("holdings", "sector_exposure", "cash", "risk_metrics", "stress_results", "constraints"):
+            assert field in reassessment["previous"] and field in reassessment["current"]
+
     def test_build_a_portfolio_from_a_run(self, client: TestClient) -> None:
         run = client.post("/api/research/runs", json={"ticker": "TCS.NS"}).json()
         response = client.post(
@@ -245,6 +291,9 @@ def test_run_visible_while_provider_is_busy(client, settings, repository):
             active, = client.get("/api/research/runs").json()
             assert active["status"] == "running"
             assert active["stages"][0]["name"] == "market_data"
+            duplicate = client.post("/api/research/runs", json={"ticker": "TCS.NS"})
+            assert duplicate.status_code == 409
+            assert duplicate.json()["error"]["code"] == "duplicate_research"
             result = client.post(f"/api/research/runs/{active['id']}/shock", json={"text": "Update"})
             assert result.status_code == 409
         finally:

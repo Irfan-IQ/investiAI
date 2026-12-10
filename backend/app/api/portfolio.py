@@ -107,7 +107,34 @@ def stress_portfolio(payload: StressRequest, repository: ResearchRepository = De
         for shock in payload.shocks
     ]
     updated = portfolio.model_copy(update={"stress_results": results})
+    updated.stress_shocks = payload.shocks
     return repository.save_portfolio(updated)
+
+
+@router.post("/{portfolio_id}/monitor", response_model=Portfolio)
+async def monitor_portfolio(
+    portfolio_id: str,
+    repository: ResearchRepository = Depends(get_repository),
+    pipeline: ResearchPipeline = Depends(get_pipeline),
+    service: PortfolioService = Depends(get_portfolio_service),
+) -> Portfolio:
+    portfolio = await to_thread(repository.get_portfolio, portfolio_id)
+    if portfolio is None:
+        raise HTTPException(404, detail={"code": "portfolio_not_found", "message": "Portfolio not found."})
+    frame = await pipeline.price_frame([holding.ticker for holding in portfolio.holdings])
+    if frame.empty or any(holding.ticker not in frame for holding in portfolio.holdings):
+        raise HTTPException(503, detail={"code": "market_data_unavailable", "message": "No complete market close is available for this portfolio."})
+    latest = frame.iloc[-1]
+    as_of = frame.index[-1].to_pydatetime()
+    try:
+        marked = await to_thread(
+            service.record_paper_mark, portfolio, as_of=as_of,
+            closing_prices={holding.ticker: float(latest[holding.ticker]) for holding in portfolio.holdings},
+            provider="market data provider (delayed adjusted close)",
+        )
+    except ValueError as exc:
+        raise HTTPException(409, detail={"code": "paper_mark_unavailable", "message": str(exc)}) from exc
+    return await to_thread(repository.save_portfolio, marked)
 
 
 @router.get("/{portfolio_id}", response_model=Portfolio)

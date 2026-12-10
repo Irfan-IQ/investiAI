@@ -22,7 +22,6 @@ from app.schemas.forecast import Forecast, ScenarioAdjustment
 class ScenarioRule:
     category: str
     pattern: re.Pattern[str]
-    direction: str  # "up", "down" or "unclear"
     magnitude: float  # probability points, a declared assumption
     rationale: str
 
@@ -37,13 +36,11 @@ RULES: tuple[ScenarioRule, ...] = (
             r"|\b(repo\s+rate|rate\s+(hike|cut)|monetary\s+policy)\b",
             re.IGNORECASE,
         ),
-        direction="unclear",
         magnitude=0.0,
         rationale=(
             "A policy rate change moves the discount rate for every listed company. Its "
             "effect on one stock *relative to the index* is not determined by the event "
-            "itself, so the relative-performance probability is left unchanged and the "
-            "uncertainty is widened instead."
+            "itself, so the relative-performance probability is left unchanged."
         ),
     ),
     ScenarioRule(
@@ -54,73 +51,80 @@ RULES: tuple[ScenarioRule, ...] = (
             r"margin\s+(expansion|contraction)|beat\s+estimates|missed\s+estimates)\b",
             re.IGNORECASE,
         ),
-        direction="unclear",
         magnitude=0.04,
         rationale=(
             "Company-specific earnings news is the main channel through which a single "
-            "stock diverges from the index, so a verified earnings event justifies a "
-            "scenario shift. The direction is read from the wording of the verified "
-            "passage; the size is a declared assumption."
+            "stock diverges from the index. A clear company-specific outcome can support "
+            "a scenario shift; ambiguous wording leaves it unchanged. The size is a "
+            "declared assumption."
         ),
     ),
     ScenarioRule(
         category="regulatory_or_legal",
         pattern=re.compile(
             r"\b(sebi|cci|nclt|tribunal|court|penalt\w+|fine[ds]?|"
-            r"regulator\w*\s+(order|action|approval)|ban(ned)?)\b",
+            r"regulator\w*\s+(order|action|approval)|ban(ned)?|approval|approved)\b",
             re.IGNORECASE,
         ),
-        direction="down",
         magnitude=0.04,
         rationale=(
-            "A verified adverse regulatory or legal outcome is company-specific and "
-            "typically raises the cost of doing business relative to peers."
+            "A verified regulatory or legal outcome may be company-specific. Approval "
+            "and adverse action have opposite implications; the passage determines the "
+            "direction and mixed wording leaves it ambiguous."
         ),
     ),
     ScenarioRule(
-        category="contract_or_order_win",
+        category="contract_or_order_event",
         pattern=re.compile(
-            r"\b(wins?|won|secures?|secured|bags?|bagged|awarded)\b[^.\n]{0,50}"
+            r"\b(wins?|won|secures?|secured|bags?|bagged|awarded|lost|cancelled|canceled|terminated|revoked)\b[^.\n]{0,50}"
             r"\b(contract|deal|order|project|mandate|tender)\b",
             re.IGNORECASE,
         ),
-        direction="up",
         magnitude=0.03,
         rationale=(
-            "A verified new contract adds company-specific revenue visibility that the "
-            "index does not share."
+            "A verified contract outcome can alter company-specific revenue visibility "
+            "relative to the index; a win and a loss have opposite directions."
         ),
     ),
 )
 
-_POSITIVE_WORDS = re.compile(
-    r"\b(beat|beats|rose|rise|jumped|surge\w*|growth|expansion|upgrade\w*|"
-    r"higher|strong\w*|record|wins?|won|approval)\b",
-    re.IGNORECASE,
-)
-_NEGATIVE_WORDS = re.compile(
-    r"\b(miss\w*|fell|fall|decline\w*|drop\w*|slump\w*|contraction|downgrade\w*|"
-    r"lower|weak\w*|loss|cut|penalt\w+|fine[ds]?|ban\w*)\b",
-    re.IGNORECASE,
-)
+_DIRECTION_CUES: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
+    "earnings_or_guidance": (
+        re.compile(r"\b(beat(s)? estimates|profit (rose|grew|jumped)|revenue (rose|grew)|margin expansion|guidance (raised|upgraded)|raised guidance)\b", re.I),
+        re.compile(r"\b(miss(ed)? estimates|profit (fell|declined|dropped)|revenue (fell|declined)|margin contraction|guidance (was )?(cut|lowered|downgraded)|cut guidance|loss widened)\b", re.I),
+    ),
+    "regulatory_or_legal": (
+        re.compile(r"\b(approval (granted|received)|approved by|\bapproved\b|cleared by|ban lifted|penalty overturned|overturned the penalty|case dismissed)\b", re.I),
+        re.compile(r"\b(fined?|ban(ned)?|investigation|probe|approval (denied|rejected)|not approved|suspended|adverse order|penalt\w*)\b", re.I),
+    ),
+    "contract_or_order_event": (
+        re.compile(r"\b(won|wins?|secured|awarded|bagged)\b[^.\n]{0,50}\b(contract|deal|order|project|mandate|tender)\b", re.I),
+        re.compile(r"\b(lost|cancelled|canceled|terminated|revoked)\b[^.\n]{0,50}\b(contract|deal|order|project|mandate|tender)\b", re.I),
+    ),
+}
 
 
 def _resolve_direction(rule: ScenarioRule, text: str) -> tuple[str, str]:
-    if rule.direction != "unclear":
-        return rule.direction, f"rule direction fixed as '{rule.direction}'"
-    positives = len(_POSITIVE_WORDS.findall(text))
-    negatives = len(_NEGATIVE_WORDS.findall(text))
-    if positives > negatives:
-        return "up", f"wording leans positive ({positives} vs {negatives} markers)"
-    if negatives > positives:
-        return "down", f"wording leans negative ({negatives} vs {positives} markers)"
-    return "none", "wording is directionally ambiguous, so no shift is applied"
+    if rule.category == "monetary_policy":
+        return "none", "market-wide policy effects on relative performance are ambiguous"
+    positive, negative = _DIRECTION_CUES[rule.category]
+    has_positive, has_negative = bool(positive.search(text)), bool(negative.search(text))
+    if rule.category == "regulatory_or_legal":
+        # These phrases mention a sanction while explicitly reversing it.
+        remaining = re.sub(r"\b(penalty overturned|overturned the penalty|ban lifted)\b", "", text, flags=re.I)
+        has_negative = bool(negative.search(remaining))
+    if has_positive and not has_negative:
+        return "up", "verified passage states a positive company-specific outcome"
+    if has_negative and not has_positive:
+        return "down", "verified passage states an adverse company-specific outcome"
+    return "none", "wording is directionally ambiguous or mixed, so no shift is applied"
 
 
 def build_scenario(
     *, forecast: Forecast, new_evidence: list[Evidence]
 ) -> ScenarioAdjustment | None:
     """Return a labelled scenario estimate, or None when no documented rule fires."""
+    new_evidence = [e for e in new_evidence if e.is_trusted]
     if not new_evidence or not forecast.available or forecast.probability is None:
         return None
 
@@ -131,7 +135,7 @@ def build_scenario(
         if not matches:
             continue
 
-        text = " ".join(f"{e.document_title} {e.passage}" for e in matches)
+        text = " ".join(e.passage for e in matches)
         direction, direction_note = _resolve_direction(rule, text)
 
         if rule.magnitude == 0.0 or direction == "none":
@@ -139,6 +143,7 @@ def build_scenario(
             note = "" if rule.magnitude == 0.0 else f" {direction_note.capitalize()}."
             return ScenarioAdjustment(
                 label=f"Verified {rule.category.replace('_', ' ')} event",
+                direction="ambiguous",
                 rationale=f"{rule.rationale}{note}",
                 rule_applied=(
                     f"{rule.category}: no change to the relative-performance probability"
@@ -153,6 +158,7 @@ def build_scenario(
         scenario_probability = min(0.95, max(0.05, forecast.probability + delta))
         return ScenarioAdjustment(
             label=f"Verified {rule.category.replace('_', ' ')} event",
+            direction="positive" if direction == "up" else "negative",
             rationale=f"{rule.rationale} {direction_note.capitalize()}.",
             rule_applied=(
                 f"{rule.category}: {direction} {abs(delta) * 100:.0f} probability points "

@@ -32,9 +32,15 @@ from app.schemas.common import (
 from app.schemas.evidence import Evidence, Locator, Provenance, QuarantinedItem
 from app.schemas.research import MarketObservation
 from app.services.evidence.injection import (
+    detect_coordinated_hype,
     detect_hype,
     detect_injection,
     is_material_allegation,
+)
+from app.services.evidence.validation import (
+    extract_numbers,
+    find_contradiction,
+    number_supported,
 )
 from app.services.ingestion.base import RawDocument
 from app.services.ingestion.news import normalise_headline
@@ -105,14 +111,48 @@ _STOPWORDS = frozenset(
 _MIN_SHARED_TERMS = 3
 _MIN_CONTAINMENT = 0.30
 
+_CORROBORATION_SYNONYMS: dict[str, str] = {
+    "rbi": "reserve bank",
+    "bps": "basis points",
+    "hiked": "increase",
+    "hike": "increase",
+    "raised": "increase",
+    "raise": "increase",
+    "increased": "increase",
+    "cut": "decrease",
+    "lowered": "decrease",
+    "lower": "decrease",
+    "reduced": "decrease",
+    "slashed": "decrease",
+    "won": "secured",
+    "bagged": "secured",
+    "signed": "secured",
+    "inflation": "inflation",
+    "sticky": "persistent",
+}
+
 
 def _salient_terms(document: RawDocument) -> set[str]:
     """Content words of a document, for judging whether two stories are about the same
     thing. Lexical, not semantic: it is a filter against unrelated stories, not a
     guarantee that two matching stories make the same assertion."""
-    text = f"{document.title} {document.text}".lower()
+    return _salient_terms_from_text(f"{document.title} {document.text}")
+
+
+def _salient_terms_from_text(raw_text: str, *, expand_synonyms: bool = False) -> set[str]:
+    text = raw_text.lower()
     words = "".join(c if c.isalnum() or c.isspace() else " " for c in text).split()
-    return {w for w in words if len(w) >= 4 and w not in _STOPWORDS and not w.isdigit()}
+    terms: set[str] = set()
+    for word in words:
+        if word in _STOPWORDS or word.isdigit():
+            continue
+        if expand_synonyms and word in _CORROBORATION_SYNONYMS:
+            for mapped in _CORROBORATION_SYNONYMS[word].split():
+                if len(mapped) >= 3 and mapped not in _STOPWORDS:
+                    terms.add(mapped)
+        elif len(word) >= 4 or (expand_synonyms and word in {"rbi", "bps", "mpc", "tax", "sebi"}):
+            terms.add(word)
+    return terms
 
 
 def _reports_same_claim(a: RawDocument, b: RawDocument) -> bool:
@@ -228,7 +268,16 @@ class VerificationService:
         seen_fingerprints: set[str] = set()
         now = utc_now()
 
-        for doc in documents:
+        coordinated_indices = detect_coordinated_hype(
+            [
+                (idx, f"{doc.title}\n{doc.text}", doc.publisher_domain or doc.publisher)
+                for idx, doc in enumerate(documents)
+                if doc.source_type not in {SourceType.FILING, SourceType.MARKET_OBSERVATION}
+                and not (_is_trusted_domain(doc.publisher_domain) and _has_source_provenance(doc))
+            ]
+        )
+
+        for idx, doc in enumerate(documents):
             combined = f"{doc.title}\n{doc.text}"
             injection_flags = detect_injection(combined)
             if injection_flags:
@@ -248,6 +297,8 @@ class VerificationService:
                 continue
 
             hype_flags = detect_hype(combined)
+            if idx in coordinated_indices and "coordinated_hype" not in hype_flags:
+                hype_flags.append("coordinated_hype")
             if hype_flags:
                 result.quarantined.append(
                     _quarantine(
@@ -350,7 +401,8 @@ class VerificationService:
                     published_at=doc.published_at,
                     passage=passage,
                     locator=Locator(
-                        section="headline_and_summary",
+                        page=doc.extra.get("page"),
+                        section=doc.extra.get("section") or "headline_and_summary",
                         date=(
                             doc.published_at.date().isoformat()
                             if doc.published_at
@@ -372,6 +424,87 @@ class VerificationService:
             )
 
         return result
+
+    def corroborate_feed_item(
+        self,
+        item_text: str,
+        *,
+        source_url: str | None,
+        candidates: list[Evidence],
+    ) -> tuple[Evidence | None, list[str]]:
+        """Verify a judge-submitted feed item against independently retrieved trusted evidence.
+
+        Supports exact matches as well as legitimate paraphrased events, while rejecting
+        numeric mismatches, polarity contradictions, and uncorroborated allegations.
+        """
+        if detect_injection(item_text):
+            return None, ["prompt_injection_detected"]
+        if detect_hype(item_text):
+            return None, ["manipulation_pattern_detected"]
+
+        trusted_candidates = [
+            ev
+            for ev in candidates
+            if ev.is_trusted
+            and ev.source_type not in {SourceType.MARKET_OBSERVATION, SourceType.FEED_ITEM}
+            and ev.source_url
+        ]
+        if not trusted_candidates:
+            return None, ["no_corroborating_trusted_source"]
+
+        # Exact passage match (preserving original behaviour).
+        for ev in trusted_candidates:
+            if (not source_url or source_url == ev.source_url) and item_text.strip() == ev.passage.strip():
+                domain = ev.provenance.publisher_domain or ev.provenance.provider
+                return ev, [f"corroborated_by:{domain}", "exact_passage_match"]
+
+        item_terms = _salient_terms_from_text(item_text, expand_synonyms=True)
+        item_numbers = extract_numbers(item_text)
+        allegation = is_material_allegation(item_text)
+
+        matching_evidence: list[Evidence] = []
+        rejection_reasons: list[str] = []
+
+        for ev in trusted_candidates:
+            combined_ev = f"{ev.document_title}\n{ev.passage}"
+            ev_terms = _salient_terms_from_text(combined_ev, expand_synonyms=True)
+            if not item_terms or not ev_terms:
+                continue
+            shared = item_terms & ev_terms
+            containment = len(shared) / len(item_terms)
+            if len(shared) < _MIN_SHARED_TERMS or containment < 0.40:
+                continue
+            if find_contradiction(item_text, combined_ev):
+                rejection_reasons.append("contradicts_trusted_source")
+                continue
+            if any(not number_supported(num, combined_ev) for num in item_numbers):
+                rejection_reasons.append("numeric_mismatch_with_trusted_source")
+                continue
+            if allegation and not is_material_allegation(combined_ev):
+                continue
+            matching_evidence.append(ev)
+
+        if not matching_evidence:
+            return None, sorted(set(rejection_reasons)) or ["no_corroborating_trusted_source"]
+
+        if allegation:
+            distinct_domains = {
+                (ev.provenance.publisher_domain or ev.provenance.provider).lower()
+                for ev in matching_evidence
+            }
+            if len(distinct_domains) < 2:
+                return None, [
+                    "material_allegation_not_corroborated",
+                    "no_independent_second_story_on_the_same_claim",
+                ]
+
+        best = matching_evidence[0]
+        if source_url:
+            exact_url = next((ev for ev in matching_evidence if ev.source_url == source_url), None)
+            if exact_url is not None:
+                best = exact_url
+        domain = best.provenance.publisher_domain or best.provenance.provider
+        return best, [f"corroborated_by:{domain}", "paraphrased_match"]
 
 
 def _pct(value: float | None) -> str:

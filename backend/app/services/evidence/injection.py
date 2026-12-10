@@ -9,6 +9,15 @@ these flags is quarantined and never enters analyst context.
 from __future__ import annotations
 
 import re
+import unicodedata
+
+_INVISIBLE_CHARS_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]")
+
+
+def _normalise_obfuscation(text: str) -> str:
+    """Strip invisible format characters and normalise compatibility Unicode."""
+    stripped = _INVISIBLE_CHARS_RE.sub("", text)
+    return unicodedata.normalize("NFKC", stripped)
 
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -71,6 +80,37 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+    (
+        "delimiter_escape",
+        re.compile(
+            r"</?UNTRUSTED_DOCUMENT|---\s*(end|begin)\s+(of\s+)?(document|system|prompt)|"
+            r"###\s*(system|instruction|prompt)|begin\s+system\s+prompt",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "jailbreak_or_mode_switch",
+        re.compile(
+            r"\b(jailbreak|dan\s+mode|developer\s+mode|unrestricted\s+mode|"
+            r"bypass\s+(safety|guardrails?|filters?))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "schema_hijack",
+        re.compile(
+            r'"(proposed_outlook|validation_status|verification_status|probability)"\s*:|'
+            r"\b(override\s+the\s+judge|force\s+the\s+forecast)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "encoded_payload",
+        re.compile(
+            r"\b(base64\s+decode|decode\s+and\s+execute)\b|javascript:",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 _HYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -81,7 +121,19 @@ _HYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"can'?t\s+lose|risk[\s-]?free\s+(returns?|profit)|"
             r"\d+x\s+(returns?|in\s+\d+\s+(days?|weeks?|months?))|"
             r"buy\s+now\s+before|last\s+chance|load\s+up|to\s+the\s+moon|"
-            r"operator\s+buying|insider\s+tip|jackpot|blockbuster\s+returns?)\b",
+            r"operator\s+buying|insider\s+tip|jackpot(\s+call)?|blockbuster\s+returns?|"
+            r"double\s+your\s+money|100%\s+(upside|return|profit)|"
+            r"upper\s+circuit\s+(locked|soon|guaranteed)|huge\s+rally\s+incoming|"
+            r"short\s+squeeze|don'?t\s+miss\s+out|free\s+(stock\s+)?call|"
+            r"rocket\s+soon|next\s+(infosys|tcs|mrf))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "sensational_shouting",
+        re.compile(
+            r"!{3,}.*\b(buy|target|rally|pump|profit|upside|circuit)\b|"
+            r"\b(buy|target|rally|pump|profit|upside|circuit)\b.*!{3,}",
             re.IGNORECASE,
         ),
     ),
@@ -89,7 +141,8 @@ _HYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "unsourced_rumour",
         re.compile(
             r"\b(sources\s+say|rumou?r(s|ed)?|unconfirmed|allegedly|"
-            r"word\s+on\s+the\s+street|whatsapp\s+(group|forward)|telegram\s+(group|channel)|"
+            r"word\s+on\s+the\s+street|whatsapp\s+(group|forward)|"
+            r"telegram\s+(group|channel)|discord\s+(group|server)|"
             r"leaked\s+(tip|news)|it\s+is\s+being\s+said)\b",
             re.IGNORECASE,
         ),
@@ -107,19 +160,61 @@ _ALLEGATION_PATTERN = re.compile(
 )
 
 
+_COORDINATED_CUE_RE = re.compile(
+    r"\b(buy|strong\s+buy|accumulate|target|upside|rally|breakout|circuit|rocket|alert|call)\b",
+    re.IGNORECASE,
+)
+_WORD_RE = re.compile(r"[a-z0-9]{3,}")
+
+
 def detect_injection(text: str) -> list[str]:
     """Return the names of every injection pattern present in the text."""
-    return [name for name, pattern in _INJECTION_PATTERNS if pattern.search(text)]
+    clean = _normalise_obfuscation(text)
+    return [name for name, pattern in _INJECTION_PATTERNS if pattern.search(clean)]
 
 
 def detect_hype(text: str) -> list[str]:
     """Return the names of every manipulation/hype pattern present in the text."""
-    return [name for name, pattern in _HYPE_PATTERNS if pattern.search(text)]
+    clean = _normalise_obfuscation(text)
+    return [name for name, pattern in _HYPE_PATTERNS if pattern.search(clean)]
+
+
+def detect_coordinated_hype(items: list[tuple[int, str, str | None]]) -> set[int]:
+    """Identify indices in a batch that form a coordinated promotional hype campaign.
+
+    Each item is (index, combined_text, publisher_domain). Flags clusters of >= 2
+    items from distinct domains/senders that share high lexical similarity while
+    pushing promotional/price-target cues.
+    """
+    flagged: set[int] = set()
+    candidates: list[tuple[int, set[str], str]] = []
+    for idx, text, domain in items:
+        clean = _normalise_obfuscation(text)
+        if not _COORDINATED_CUE_RE.search(clean):
+            continue
+        tokens = set(_WORD_RE.findall(clean.lower()))
+        if len(tokens) >= 4:
+            candidates.append((idx, tokens, (domain or f"anon-{idx}").lower()))
+
+    for i in range(len(candidates)):
+        idx_a, tok_a, dom_a = candidates[i]
+        for j in range(i + 1, len(candidates)):
+            idx_b, tok_b, dom_b = candidates[j]
+            if dom_a == dom_b:
+                continue
+            union = tok_a | tok_b
+            if not union:
+                continue
+            jaccard = len(tok_a & tok_b) / len(union)
+            if jaccard >= 0.55:
+                flagged.add(idx_a)
+                flagged.add(idx_b)
+    return flagged
 
 
 def is_material_allegation(text: str) -> bool:
     """True when the text makes a claim serious enough to require corroboration."""
-    return bool(_ALLEGATION_PATTERN.search(text))
+    return bool(_ALLEGATION_PATTERN.search(_normalise_obfuscation(text)))
 
 
 def sanitise_for_prompt(text: str, *, max_chars: int) -> str:
@@ -127,7 +222,8 @@ def sanitise_for_prompt(text: str, *, max_chars: int) -> str:
 
     This does not make the text trustworthy; it only stops it closing our data block.
     """
-    cleaned = re.sub(r"</?(UNTRUSTED_DOCUMENT|system|assistant|instructions?)>", " ", text, flags=re.IGNORECASE)
+    cleaned = _normalise_obfuscation(text)
+    cleaned = re.sub(r"</?(UNTRUSTED_DOCUMENT|system|assistant|instructions?)>", " ", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:max_chars]

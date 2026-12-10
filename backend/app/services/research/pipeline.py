@@ -8,6 +8,7 @@ stage degrades the run to `partial` with a recorded warning; it never fabricates
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 
 import pandas as pd
@@ -17,6 +18,7 @@ from app.repositories.base import ResearchRepository
 from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
 from app.schemas.common import VerificationStatus
 from app.schemas.evidence import QuarantinedItem
+from app.schemas.intelligence import AuditEvent
 from app.schemas.research import (
     CompanyInfo,
     FeedItem,
@@ -25,10 +27,13 @@ from app.schemas.research import (
     RunDiff,
     StageStatus,
 )
-from app.services.research.interfaces import Debate, Forecasting, MarketData, News, Verifier
-from app.services.evidence.injection import sanitise_for_prompt
+from app.services.research.interfaces import Debate, Filings, Forecasting, MarketData, News, Verifier
+from app.services.evidence.injection import detect_hype, detect_injection, sanitise_for_prompt
+from app.services.evidence.sentiment import analyze_evidence_sentiment
 from app.services.forecasting.scenario import build_scenario
+from app.services.research.intelligence import assess_confidence, build_dependency_graph, debate_fingerprint, remap_cached_debate
 from app.services.ingestion.base import RawDocument
+from app.services.ingestion.filings import FilingProviderError
 from app.services.ingestion.http_fetch import UnsafeUrlError, assert_safe_url
 from app.services.ingestion.market_data import PriceHistory, ProviderError
 from app.services.ingestion.news import NewsProviderError
@@ -98,11 +103,13 @@ class ResearchPipeline:
         verifier: Verifier,
         debate: Debate,
         forecaster: Forecasting,
+        filings: Filings | None = None,
     ) -> None:
         self._settings = settings
         self._repository = repository
         self._market = market
         self._news = news
+        self._filings = filings
         self._verifier = verifier
         self._debate = debate
         self._forecaster = forecaster
@@ -113,7 +120,9 @@ class ResearchPipeline:
         *,
         injected_items: list[FeedItem] | None = None,
         previous_run_id: str | None = None,
+        filing_urls: list[str] | None = None,
     ) -> ResearchRun:
+        started = time.monotonic()
         company = self._settings.company(ticker)
         if company is None:
             raise UnknownCompanyError(
@@ -129,11 +138,12 @@ class ResearchPipeline:
             mode=self._debate.mode,
             injected_items=list(injected_items or []),
             previous_run_id=previous_run_id,
+            filing_urls=list(filing_urls or []),
         )
 
         await self._checkpoint(run)
         try:
-            await self._execute(run, company)
+            await self._execute(run, company, filing_urls=filing_urls)
         except asyncio.CancelledError:
             run.status = RunStatus.FAILED
             run.warnings.append("Research was cancelled.")
@@ -145,6 +155,23 @@ class ResearchPipeline:
             run.stages.append(_stage("research", "failed", "Research stage interrupted."))
             run.warnings.append("Research stopped before all stages completed.")
         self._quarantine_pending(run)
+        run.dependency_graph = build_dependency_graph(run)
+        run.confidence = assess_confidence(run)
+        if run.confidence.abstain and run.thesis:
+            run.thesis.outlook = "Abstain: evidence is insufficient for a supported directional thesis."
+        run.execution_metrics.elapsed_ms = round((time.monotonic() - started) * 1000)
+        for quarantined in run.quarantined_items:
+            run.audit_events.append(AuditEvent(
+                run_id=run.id, stage="verification", decision="quarantined",
+                detail=f"{quarantined.id}: {quarantined.verification_status.value}; "
+                + "; ".join(quarantined.reasons[:3]),
+            ))
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="research", decision=run.status.value,
+            detail="Research snapshot persisted with verified evidence and explicit limitations.",
+            evidence_ids=[e.id for e in run.evidence if e.is_trusted],
+        ))
         await self._checkpoint(run)
         return run
 
@@ -165,7 +192,9 @@ class ResearchPipeline:
                     origin_id=origin, reasons=["Verification did not complete."],
                 ))
 
-    async def _execute(self, run: ResearchRun, company: CompanyInfo) -> None:
+    async def _execute(
+        self, run: ResearchRun, company: CompanyInfo, *, filing_urls: list[str] | None = None
+    ) -> None:
         histories = await self._fetch_market(run)
         if histories is None:
             run.status = RunStatus.FAILED
@@ -179,6 +208,17 @@ class ResearchPipeline:
         run.evidence.append(market_evidence)
 
         documents = await self._fetch_news(run, company)
+        urls = [*company.filing_urls, *(filing_urls or [])]
+        if not urls and self._filings is not None and self._settings.filing_discovery_enabled:
+            try:
+                urls = await asyncio.to_thread(self._filings.discover, company.ticker)
+            except FilingProviderError as exc:
+                run.warnings.append(f"Official filing discovery unavailable: {exc}")
+            if not urls:
+                run.warnings.append("No inspectable official filing was discovered; no filing citation was created.")
+                run.stages.append(_stage("filings", "failed", "no official filing discovered"))
+        if urls:
+            documents.extend(await self._fetch_filings(run, company, urls))
         verification_started = utc_now()
         verification = self._verifier.verify_documents(company.ticker, documents)
         run.evidence.extend(verification.evidence)
@@ -188,21 +228,60 @@ class ResearchPipeline:
             document, notes = await asyncio.to_thread(feed_item_to_document, item, self._settings)
             run.warnings.extend(notes)
             origin = f"feeditem::{item.id}"
-            support = next((
-                evidence for evidence in verification.evidence
-                if evidence.is_trusted and evidence.source_url
-                and (not item.source_url or item.source_url == evidence.source_url)
-                and item.text.strip() == evidence.passage.strip()
-            ), None)
-            if support:
-                run.evidence.append(support.model_copy(update={
-                    "id": new_id("ev"), "source_type": SourceType.FEED_ITEM, "origin_id": origin,
-                }))
+
+            if detect_injection(document.text) or detect_hype(document.text):
+                # Never corroborate or look up poisoned/hype items; quarantine immediately.
+                document.publisher_domain = None
+                document.publisher = "unattributed submission"
+                checked = self._verifier.verify_documents(company.ticker, [document])
+                run.quarantined_items.extend(checked.quarantined)
+                run.warnings.extend(checked.warnings)
+                continue
+
+            support, corrob_reasons = self._verifier.corroborate_feed_item(
+                document.text,
+                source_url=document.url,
+                candidates=verification.evidence,
+            )
+            if support is None:
+                extra_docs = await self._fetch_shock_corroboration(run, company, document)
+                if extra_docs:
+                    extra_checked = self._verifier.verify_documents(company.ticker, extra_docs)
+                    existing_hashes = {e.content_hash for e in run.evidence}
+                    for ev in extra_checked.evidence:
+                        if ev.content_hash not in existing_hashes:
+                            run.evidence.append(ev)
+                            verification.evidence.append(ev)
+                            existing_hashes.add(ev.content_hash)
+                    run.quarantined_items.extend(extra_checked.quarantined)
+                    run.warnings.extend(extra_checked.warnings)
+                    support, corrob_reasons = self._verifier.corroborate_feed_item(
+                        document.text,
+                        source_url=document.url,
+                        candidates=verification.evidence,
+                    )
+
+            if support is not None:
+                merged_reasons = list(dict.fromkeys([*support.verification_reasons, *corrob_reasons]))
+                run.evidence.append(
+                    support.model_copy(
+                        update={
+                            "id": new_id("ev"),
+                            "source_type": SourceType.FEED_ITEM,
+                            "origin_id": origin,
+                            "verification_reasons": merged_reasons,
+                        }
+                    )
+                )
             else:
                 # A supplied URL is a claim of provenance, never an authenticated publisher.
                 document.publisher_domain = None
                 document.publisher = "unattributed submission"
                 checked = self._verifier.verify_documents(company.ticker, [document])
+                for q in checked.quarantined:
+                    for reason in corrob_reasons:
+                        if reason not in q.reasons:
+                            q.reasons.append(reason)
                 run.quarantined_items.extend(checked.quarantined)
                 run.warnings.extend(checked.warnings)
         run.stages.append(
@@ -215,28 +294,67 @@ class ResearchPipeline:
             )
         )
 
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="verification", decision="completed",
+            detail=f"{len(run.evidence)} evidence accepted; {len(run.quarantined_items)} items quarantined.",
+            evidence_ids=[e.id for e in run.evidence if e.is_trusted],
+        ))
+
         await self._checkpoint(run)
         # Accepted submissions refer back to provider evidence already in the debate.
         trusted = [e for e in run.evidence if e.is_trusted and e.source_type != SourceType.FEED_ITEM]
+        run.sentiment = analyze_evidence_sentiment(run.evidence)
         debate_started = utc_now()
-        outcome = await self._debate.run(
-            company_name=company.name,
-            ticker=company.ticker,
-            observation=observation,
-            evidence=trusted,
-            quarantined_count=len(run.quarantined_items),
+        run.debate_fingerprint = debate_fingerprint(run)
+        previous = await asyncio.to_thread(self._repository.get_run, run.previous_run_id) if run.previous_run_id else None
+        newest_origin = f"feeditem::{run.injected_items[-1].id}" if run.injected_items else None
+        newest_accepted = any(e.origin_id == newest_origin and e.is_trusted for e in run.evidence)
+        can_reuse = bool(
+            previous and newest_origin and not newest_accepted
+            and previous.debate_fingerprint == run.debate_fingerprint
+            and previous.mode == self._debate.mode
+            and (self._debate.mode == Mode.FIXTURE or all(
+                report.model_name == getattr(self._debate, "model_name", None)
+                for report in previous.agent_reports
+            ))
+            and previous.agent_reports and previous.thesis
         )
-        run.agent_reports = outcome.reports
-        run.rebuttals = outcome.rebuttals
-        run.thesis = outcome.thesis
-        run.warnings.extend(outcome.warnings)
-        run.mode = outcome.mode
+        cached = remap_cached_debate(previous, run) if can_reuse and previous else None
+        reuse = cached is not None
+        if reuse:
+            run.agent_reports, run.rebuttals, run.thesis = cached
+            run.mode = previous.mode
+            run.execution_metrics.debate_cache_hit = True
+            run.warnings.append("Verified debate inputs were unchanged; prior validated analyst and Judge conclusions were reused. New quarantine decisions remain visible separately.")
+        else:
+            outcome = await self._debate.run(
+                company_name=company.name,
+                ticker=company.ticker,
+                observation=observation,
+                evidence=trusted,
+                quarantined_count=len(run.quarantined_items),
+            )
+            run.agent_reports = outcome.reports
+            run.rebuttals = outcome.rebuttals
+            run.thesis = outcome.thesis
+            run.warnings.extend(outcome.warnings)
+            run.mode = outcome.mode
+            run.execution_metrics.llm_requests = getattr(outcome, "llm_requests", 0)
+            run.execution_metrics.estimated_tokens = getattr(outcome, "estimated_tokens", 0)
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="debate", decision="reused" if reuse else "recomputed",
+            detail="Prior validated debate reused after unchanged trusted inputs." if reuse else "Analyst debate and Judge completed on trusted evidence.",
+            evidence_ids=[e.id for e in trusted],
+        ))
         run.stages.append(
             _stage(
                 "debate",
                 "complete",
-                f"{len(outcome.reports)} analyst reports, "
-                f"{len(outcome.rebuttals)} rebuttals, mode={outcome.mode.value}",
+                f"{len(run.agent_reports)} analyst reports, "
+                f"{len(run.rebuttals)} rebuttals, mode={run.mode.value}, "
+                f"cache_hit={run.execution_metrics.debate_cache_hit}",
                 started_at=debate_started,
             )
         )
@@ -258,6 +376,12 @@ class ResearchPipeline:
                     started_at=forecast_started,
                 )
             )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="forecast", decision="computed",
+                detail=f"{run.forecast.method}; probability={run.forecast.probability}.",
+                evidence_ids=run.forecast.evidence_ids,
+            ))
         except Exception as exc:
             run.warnings.append(f"Forecast engine failed: {exc}")
             run.stages.append(_stage("forecast", "failed", str(exc), started_at=forecast_started))
@@ -274,11 +398,22 @@ class ResearchPipeline:
                     "The verified injected event matched no documented scenario rule, so "
                     "the probability was deliberately left unchanged."
                 )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="shock", decision="verified",
+                detail="Verified submission assessed separately from the statistical forecast.",
+                evidence_ids=[e.id for e in verified_injected],
+            ))
         elif run.forecast and run.injected_items and not verified_injected:
             run.warnings.append(
                 "Every injected item was quarantined, so the trusted forecast is unchanged "
                 "by them, by design."
             )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="shock", decision="quarantined",
+                detail="No submitted item entered trusted forecast or scenario inputs.",
+            ))
 
         run.status = (
             RunStatus.PARTIAL
@@ -295,6 +430,7 @@ class ResearchPipeline:
             previous_run.ticker,
             injected_items=carried,
             previous_run_id=previous_run.id,
+            filing_urls=previous_run.filing_urls,
         )
         return new_run, build_run_diff(previous_run, new_run, item)
 
@@ -359,6 +495,59 @@ class ResearchPipeline:
             _stage("news", "complete", f"{len(documents)} candidate documents", started_at=started)
         )
         return documents
+
+    async def _fetch_filings(
+        self, run: ResearchRun, company: CompanyInfo, urls: list[str]
+    ) -> list[RawDocument]:
+        started = utc_now()
+        if self._filings is None:
+            run.warnings.append("Filing service not configured; filing URLs were skipped.")
+            run.stages.append(_stage("filings", "failed", "filing service unavailable", started_at=started))
+            return []
+        documents: list[RawDocument] = []
+        failures = 0
+        for url in urls:
+            try:
+                doc = await asyncio.to_thread(self._filings.fetch, url, company.ticker)
+                documents.append(doc)
+            except FilingProviderError as exc:
+                failures += 1
+                run.warnings.append(f"Filing unavailable at {url}: {exc}")
+        status = "failed" if failures == len(urls) else "complete"
+        run.stages.append(
+            _stage(
+                "filings",
+                status,
+                f"{len(documents)} filing(s) retrieved, {failures} failed",
+                started_at=started,
+            )
+        )
+        return documents
+
+    async def _fetch_shock_corroboration(
+        self, run: ResearchRun, company: CompanyInfo, document: RawDocument
+    ) -> list[RawDocument]:
+        """Independently retrieve candidate news/filings to check a paraphrased shock."""
+        from app.services.evidence.verification import _salient_terms_from_text
+
+        terms = sorted(_salient_terms_from_text(document.text))[:6]
+        extra_docs: list[RawDocument] = []
+        if terms:
+            query = " ".join(terms)
+            try:
+                extra_docs.extend(await asyncio.to_thread(self._news.fetch, query))
+            except NewsProviderError as exc:
+                run.warnings.append(
+                    f"Shock corroboration lookup failed ({exc}); uncorroborated items remain quarantined."
+                )
+        if document.url and self._filings is not None:
+            try:
+                extra_docs.append(
+                    await asyncio.to_thread(self._filings.fetch, document.url, company.ticker)
+                )
+            except FilingProviderError:
+                pass
+        return extra_docs
 
 
 def build_run_diff(

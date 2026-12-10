@@ -59,7 +59,9 @@ def health(settings: Settings = Depends(get_settings), repository: ResearchRepos
                 settings.anthropic_model
                 if live and settings.llm_provider == "anthropic"
                 else settings.openai_model
-                if live
+                if live and settings.llm_provider == "openai"
+                else settings.gemini_model
+                if live and settings.llm_provider == "gemini"
                 else None
             ),
             note=(

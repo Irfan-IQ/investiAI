@@ -31,7 +31,7 @@ _STOPWORDS = frozenset(
 )
 
 
-def _numbers(text: str) -> list[float]:
+def extract_numbers(text: str) -> list[float]:
     values: list[float] = []
     for raw in _NUMBER_RE.findall(text):
         try:
@@ -41,12 +41,25 @@ def _numbers(text: str) -> list[float]:
     return values
 
 
+def _numbers(text: str) -> list[float]:
+    return extract_numbers(text)
+
+
+def _stem(word: str) -> str:
+    if word == "growth":
+        return "grow"
+    for suffix in ("ings", "ing", "ied", "ies", "ed", "es", "s"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
 def _significant_words(text: str) -> set[str]:
-    return {w for w in _WORD_RE.findall(text.lower()) if len(w) > 3 and w not in _STOPWORDS}
+    return {_stem(w) for w in _WORD_RE.findall(text.lower()) if len(w) > 3 and w not in _STOPWORDS}
 
 
-def _number_supported(value: float, passages: str) -> bool:
-    candidates = _numbers(passages)
+def number_supported(value: float, passages: str) -> bool:
+    candidates = extract_numbers(passages)
     for candidate in candidates:
         if value == candidate:
             return True
@@ -59,6 +72,71 @@ def _number_supported(value: float, passages: str) -> bool:
             if abs(value - converted) / scale <= _NUMERIC_TOLERANCE:
                 return True
     return False
+
+
+def _number_supported(value: float, passages: str) -> bool:
+    return number_supported(value, passages)
+
+
+_NEGATION_RE = re.compile(
+    r"\b(not|no|never|neither|nor|without|didn't|did not|doesn't|does not|hasn't|has not|denied)\b",
+    re.IGNORECASE,
+)
+
+_POLARITY_PAIRS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
+    (
+        frozenset({"rose", "risen", "rise", "raised", "hiked", "hike", "increased", "increase", "grew", "growth", "gain", "gains", "surged", "higher", "outperformed", "beat", "beats"}),
+        frozenset({"fell", "fallen", "fall", "cut", "cuts", "lowered", "lower", "slashed", "decreased", "decrease", "declined", "decline", "loss", "losses", "dropped", "drop", "underperformed", "lagged", "missed", "miss"}),
+    ),
+    (
+        frozenset({"approved", "approve", "confirmed", "confirm", "won", "win", "secured", "signed", "accepted"}),
+        frozenset({"rejected", "reject", "cancelled", "canceled", "cancel", "lost", "denied", "deny", "terminated", "failed"}),
+    ),
+    (
+        frozenset({"profit", "profits", "profitable", "surplus"}),
+        frozenset({"loss", "losses", "deficit", "bankrupt", "bankruptcy", "insolvency"}),
+    ),
+)
+
+
+def _negated_topics(text: str) -> set[str]:
+    """Significant words appearing within a short window after a negation cue."""
+    tokens = _WORD_RE.findall(text.lower())
+    negated: set[str] = set()
+    for idx, token in enumerate(tokens):
+        if token in {"not", "no", "never", "neither", "nor", "without", "didn", "doesn", "hasn", "denied"}:
+            for j in range(idx + 1, min(len(tokens), idx + 5)):
+                if len(tokens[j]) > 3 and tokens[j] not in _STOPWORDS:
+                    negated.add(_stem(tokens[j]))
+    return negated
+
+
+def find_contradiction(statement: str, passage: str) -> str | None:
+    """Detect obvious polarity or negation contradictions on a shared topic."""
+    stmt_words = _significant_words(statement)
+    pass_words = _significant_words(passage)
+    shared = stmt_words & pass_words
+    if len(shared) < 2 and not (shared and min(len(stmt_words), len(pass_words)) <= 3):
+        return None
+
+    stmt_tokens = set(_WORD_RE.findall(statement.lower()))
+    pass_tokens = set(_WORD_RE.findall(passage.lower()))
+    for pos_side, neg_side in _POLARITY_PAIRS:
+        stmt_pos = bool(stmt_tokens & pos_side)
+        stmt_neg = bool(stmt_tokens & neg_side)
+        pass_pos = bool(pass_tokens & pos_side)
+        pass_neg = bool(pass_tokens & neg_side)
+        if (stmt_pos and not stmt_neg and pass_neg and not pass_pos) or (
+            stmt_neg and not stmt_pos and pass_pos and not pass_neg
+        ):
+            return "directional or outcome polarity conflicts with cited passage"
+
+    stmt_negated = _negated_topics(statement)
+    pass_negated = _negated_topics(passage)
+    if (stmt_negated & pass_words - pass_negated) or (pass_negated & stmt_words - stmt_negated):
+        return "negation polarity conflicts with cited passage"
+
+    return None
 
 
 class ClaimValidator:
@@ -131,6 +209,15 @@ class ClaimValidator:
                     }
                 )
 
+        contradiction = find_contradiction(claim.text, passages)
+        if contradiction:
+            return claim.model_copy(
+                update={
+                    "validation_status": ValidationStatus.UNSUPPORTED,
+                    "validation_reason": f"contradicts cited passage: {contradiction}",
+                }
+            )
+
         return claim.model_copy(
             update={
                 "validation_status": ValidationStatus.SUPPORTED,
@@ -140,3 +227,60 @@ class ClaimValidator:
 
     def validate_all(self, claims: list[Claim]) -> list[Claim]:
         return [self.validate(c) for c in claims]
+
+    def _all_passages(self) -> str:
+        return "\n".join(
+            f"{e.document_title}\n{e.passage}" for e in self._by_id.values()
+        )
+
+    def validate_text(
+        self,
+        text: str,
+        *,
+        allowed_numbers: set[float] | None = None,
+        masked_tokens: tuple[str, ...] = (),
+    ) -> str | None:
+        """Return a rejection reason if prose contains unsupported numbers or contradictions."""
+        if not text or not self._by_id:
+            return None
+        cleaned = text
+        for token in masked_tokens:
+            if token:
+                cleaned = re.sub(re.escape(token), " ", cleaned, flags=re.IGNORECASE)
+        all_passages = self._all_passages()
+        allowed = allowed_numbers or set()
+        unsupported = [
+            value
+            for value in extract_numbers(cleaned)
+            if value not in allowed and not number_supported(value, all_passages)
+        ]
+        if unsupported:
+            return (
+                "unsupported number(s): "
+                + ", ".join(f"{v:g}" for v in unsupported[:4])
+            )
+        for ev in self._by_id.values():
+            contradiction = find_contradiction(text, f"{ev.document_title}\n{ev.passage}")
+            if contradiction:
+                return f"contradicts {ev.id}: {contradiction}"
+        return None
+
+    def validate_text_items(
+        self,
+        items: list[str],
+        *,
+        allowed_numbers: set[float] | None = None,
+        masked_tokens: tuple[str, ...] = (),
+    ) -> tuple[list[str], list[str]]:
+        """Filter a list of prose items, returning (kept, rejection_reasons)."""
+        kept: list[str] = []
+        reasons: list[str] = []
+        for item in items:
+            reason = self.validate_text(
+                item, allowed_numbers=allowed_numbers, masked_tokens=masked_tokens
+            )
+            if reason:
+                reasons.append(reason)
+            else:
+                kept.append(item)
+        return kept, reasons

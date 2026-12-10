@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from app.schemas.agents import AgentReport, Rebuttal, Thesis
-from app.schemas.common import Mode, RunStatus, new_id, utc_now
+from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
 from app.schemas.evidence import Evidence, QuarantinedItem
 from app.schemas.forecast import Forecast, ScenarioAdjustment
+from app.schemas.portfolio import PortfolioReassessment
+from app.schemas.intelligence import (
+    AuditEvent, ConfidenceDiagnostics, DependencyGraph, ExecutionMetrics, ShockCounterfactual,
+)
 
 
 class MarketObservation(BaseModel):
@@ -56,6 +60,38 @@ class FeedItem(BaseModel):
     event_type: str | None = None
 
 
+class SentimentItem(BaseModel):
+    """Deterministic local sentiment for one verified evidence document."""
+
+    evidence_id: str
+    source_type: SourceType
+    document_title: str
+    source_url: str | None = None
+    publisher: str | None = None
+    published_at: datetime | None = None
+    label: str
+    score: float
+    matched_positive: list[str] = Field(default_factory=list)
+    matched_negative: list[str] = Field(default_factory=list)
+
+
+class SentimentSummary(BaseModel):
+    """Aggregated local sentiment across verified news and filings with citations."""
+
+    overall_label: str
+    average_score: float = 0.0
+    positive_count: int = 0
+    negative_count: int = 0
+    neutral_count: int = 0
+    evidence_ids: list[str] = Field(default_factory=list)
+    items: list[SentimentItem] = Field(default_factory=list)
+    method: str = "deterministic_financial_lexicon_v1"
+    limitations: str = (
+        "Lexicon-based polarity on verified document titles and passages; "
+        "does not capture sarcasm or forward guidance magnitude."
+    )
+
+
 class ResearchRun(BaseModel):
     id: str = Field(default_factory=lambda: new_id("run"))
     ticker: str
@@ -71,10 +107,17 @@ class ResearchRun(BaseModel):
     thesis: Thesis | None = None
     forecast: Forecast | None = None
     scenario: ScenarioAdjustment | None = None
+    sentiment: SentimentSummary | None = None
     injected_items: list[FeedItem] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     stages: list[StageStatus] = Field(default_factory=list)
     previous_run_id: str | None = None
+    filing_urls: list[str] = Field(default_factory=list)
+    debate_fingerprint: str | None = None
+    dependency_graph: DependencyGraph | None = None
+    confidence: ConfidenceDiagnostics | None = None
+    execution_metrics: ExecutionMetrics = Field(default_factory=ExecutionMetrics)
+    audit_events: list[AuditEvent] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     disclosure: str = (
@@ -105,10 +148,14 @@ class CompanyInfo(BaseModel):
     name: str
     sector: str
     news_query: str
+    official_domain: str | None = None
+    filing_urls: list[str] = Field(default_factory=list)
 
 
 class CreateRunRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=24)
+    filing_urls: list[str] = Field(default_factory=list, max_length=10)
+    gemini_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512, exclude=True)
 
 
 class ShockRequest(BaseModel):
@@ -117,6 +164,8 @@ class ShockRequest(BaseModel):
     text: str = Field(min_length=1)
     source_url: str | None = Field(default=None, max_length=2048)
     event_type: str | None = Field(default=None, max_length=64)
+    portfolio_id: str | None = Field(default=None, max_length=64)
+    gemini_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=512, exclude=True)
 
 
 class ShockResponse(BaseModel):
@@ -126,3 +175,5 @@ class ShockResponse(BaseModel):
     # The item just submitted, so the client can show how *this* item was handled
     # rather than every item carried forward from earlier reruns.
     item: FeedItem
+    portfolio_reassessment: PortfolioReassessment | None = None
+    counterfactual: ShockCounterfactual | None = None
