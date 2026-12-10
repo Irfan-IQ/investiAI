@@ -31,8 +31,11 @@ export function GradientButton({ children, className, ...props }: Omit<HTMLMotio
   </motion.button>;
 }
 
-export function Pill({ children, tone = "neutral", className = "" }: { children: ReactNode; tone?: "neutral" | "verified" | "warn" | "bad" | "accent"; className?: string }) {
-  return <span className={clsx("ui-pill", `ui-pill--${tone}`, className)}>{children}</span>;
+export function Pill({ children, tone = "neutral", dot = false, className = "" }: { children: ReactNode; tone?: "neutral" | "verified" | "warn" | "bad" | "accent"; dot?: boolean; className?: string }) {
+  return <span className={clsx("ui-pill", `ui-pill--${tone}`, dot && "ui-pill--has-dot", className)}>
+    {dot ? <span className="ui-pill__dot" aria-hidden="true" /> : null}
+    {children}
+  </span>;
 }
 
 export function StatCount({ value, digits = 0, suffix = "", prefix = "" }: { value: number | null; digits?: number; suffix?: string; prefix?: string }) {

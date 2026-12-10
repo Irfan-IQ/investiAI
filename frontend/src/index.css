@@ -1157,3 +1157,95 @@ html[data-theme="dark"] .theme-toggle:hover { background: rgba(60, 46, 110, .6);
 
 /* Suppress color transitions during the theme swap to avoid a messy fade. */
 html.theme-switching * { transition: none !important; }
+
+/* =================================================================================
+   Phase 4 — Live indicators and disclaimer shimmer
+   ================================================================================= */
+
+/* Pulsing status dot inside a Pill. Color is tone-aware. */
+.ui-pill--has-dot { padding-left: 8px; gap: 6px; }
+.ui-pill__dot {
+  flex: none;
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0 currentColor;
+  animation: pill-dot-pulse 2s ease-out infinite;
+}
+.ui-pill__dot::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .25;
+  animation: pill-dot-halo 2s ease-out infinite;
+}
+.ui-pill--neutral .ui-pill__dot { color: #6c6391; }
+.ui-pill--verified .ui-pill__dot { color: #087e5f; }
+.ui-pill--warn .ui-pill__dot { color: #b57620; }
+.ui-pill--bad .ui-pill__dot { color: #b12c55; }
+.ui-pill--accent .ui-pill__dot { color: #6045d9; }
+html[data-theme="dark"] .ui-pill--neutral .ui-pill__dot { color: #a89ed8; }
+html[data-theme="dark"] .ui-pill--verified .ui-pill__dot { color: #7cf0bf; }
+html[data-theme="dark"] .ui-pill--warn .ui-pill__dot { color: #ffd58a; }
+html[data-theme="dark"] .ui-pill--bad .ui-pill__dot { color: #ff9fb3; }
+html[data-theme="dark"] .ui-pill--accent .ui-pill__dot { color: #d4c9ff; }
+
+@keyframes pill-dot-pulse {
+  0%, 60%, 100% { transform: scale(1); }
+  30% { transform: scale(1.15); }
+}
+@keyframes pill-dot-halo {
+  0% { transform: scale(.7); opacity: .5; }
+  70%, 100% { transform: scale(2.4); opacity: 0; }
+}
+
+/* Disclaimer ribbon — subtle sheen passing across. */
+.disclaimer-ribbon { position: sticky; overflow: hidden; }
+.disclaimer-ribbon::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .22), transparent);
+  animation: ribbon-sheen 7s ease-in-out infinite;
+  animation-delay: 3s;
+}
+html[data-theme="dark"] .disclaimer-ribbon::after {
+  background: linear-gradient(100deg, transparent, rgba(167, 143, 255, .22), transparent);
+}
+@keyframes ribbon-sheen {
+  0% { transform: translateX(0); }
+  40%, 100% { transform: translateX(380%); }
+}
+
+/* Rejected-float — soft breathing glow when the count is non-zero. */
+.rejected-float--active {
+  animation: float-breathe 3.2s ease-in-out infinite;
+}
+@keyframes float-breathe {
+  0%, 100% { box-shadow: 0 12px 28px #9a3c6929, 0 0 0 0 rgba(197, 68, 108, .35); }
+  50% { box-shadow: 0 12px 32px #9a3c6933, 0 0 0 10px rgba(197, 68, 108, 0); }
+}
+html[data-theme="dark"] .rejected-float--active {
+  animation: float-breathe-dark 3.2s ease-in-out infinite;
+}
+@keyframes float-breathe-dark {
+  0%, 100% { box-shadow: 0 12px 28px rgba(0,0,0,.5), 0 0 0 0 rgba(255, 114, 144, .35); }
+  50% { box-shadow: 0 12px 32px rgba(0,0,0,.5), 0 0 0 10px rgba(255, 114, 144, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-pill__dot,
+  .ui-pill__dot::before,
+  .disclaimer-ribbon::after,
+  .rejected-float--active { animation: none !important; }
+  .ui-pill__dot::before { opacity: 0; }
+}
