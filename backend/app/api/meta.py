@@ -10,6 +10,7 @@ from app.api.deps import get_repository
 from app.config import Settings, get_settings
 from app.schemas.common import Mode, utc_now
 from app.schemas.research import CompanyInfo
+from app.services.ingestion.market_data import search_indian_companies
 
 router = APIRouter()
 
@@ -86,8 +87,14 @@ def companies(q: str | None = None, settings: Settings = Depends(get_settings)) 
     items = list(settings.companies)
     if q and q.strip():
         needle = q.strip().lower()
-        items = [
+        local_matches = [
             c for c in items
             if needle in c.ticker.lower() or needle in c.name.lower() or needle in c.sector.lower()
         ]
+        seen = {c.ticker.upper() for c in local_matches}
+        remote_matches = [
+            c for c in search_indian_companies(q.strip())
+            if c.ticker.upper() not in seen
+        ]
+        return local_matches + remote_matches
     return items

@@ -67,22 +67,45 @@ const NAV: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "rejected", label: "Rejected Sources", icon: ShieldAlert },
 ];
 
-function CompanyPicker({ companies, selected, onSelect, disabled }: { companies: CompanyInfo[]; selected: string; onSelect: (ticker: string) => void; disabled: boolean }) {
+function CompanyPicker({ companies, selected, onSelect, onDiscover, disabled }: { companies: CompanyInfo[]; selected: string; onSelect: (ticker: string) => void; onDiscover: (items: CompanyInfo[]) => void; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [sector, setSector] = useState("All");
-  const sectors = useMemo(() => ["All", ...new Set(companies.map(c => c.sector))], [companies]);
-  const matches = companies.filter(c => (sector === "All" || c.sector === sector) && `${c.name} ${c.ticker}`.toLowerCase().includes(query.toLowerCase()));
-  const current = companies.find(c => c.ticker === selected);
+  const [remoteMatches, setRemoteMatches] = useState<CompanyInfo[]>([]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!open || trimmed.length < 2) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      if (active) setSearching(true);
+      try {
+        const found = await api.companies(trimmed);
+        if (active) { setRemoteMatches(found); onDiscover(found); }
+      } catch {
+        if (active) setRemoteMatches([]);
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, query, onDiscover]);
+  const pool = useMemo(() => {
+    const seen = new Set(companies.map(c => c.ticker));
+    return [...companies, ...remoteMatches.filter(c => !seen.has(c.ticker))];
+  }, [companies, remoteMatches]);
+  const sectors = useMemo(() => ["All", ...new Set(pool.map(c => c.sector))], [pool]);
+  const matches = pool.filter(c => (sector === "All" || c.sector === sector) && `${c.name} ${c.ticker}`.toLowerCase().includes(query.toLowerCase()));
+  const current = pool.find(c => c.ticker === selected);
   return <div className="company-picker">
     <button type="button" className="company-picker__trigger" aria-expanded={open} aria-controls="company-options" onClick={() => setOpen(value => !value)} disabled={disabled}>
-      <span className="company-picker__logo">{current?.ticker.slice(0, 1) ?? "?"}</span><span><strong>{current?.name ?? "Choose a company"}</strong><small>{selected || "NSE company"} · {current?.sector ?? "sector unavailable"}</small></span><span aria-hidden="true">⌄</span>
+      <span className="company-picker__logo">{current?.ticker.slice(0, 1) ?? "?"}</span><span><strong>{current?.name ?? "Choose a company"}</strong><small>{selected || "NSE / BSE"} · {current?.sector ?? "sector unavailable"}</small></span><span aria-hidden="true">⌄</span>
     </button>
     {open ? <div id="company-options" className="company-picker__menu">
       <label className="sr-only" htmlFor="company-search">Search companies</label>
-      <div className="company-picker__search"><Search size={16} /><input id="company-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Search name or ticker" /></div>
+      <div className="company-picker__search"><Search size={16} /><input id="company-search" autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Search any NSE/BSE name or ticker" /></div>
       <div className="sector-chips" aria-label="Filter by sector">{sectors.map(item => <button key={item} type="button" className={item === sector ? "sector-chip sector-chip--active" : "sector-chip"} onClick={() => setSector(item)}>{item}</button>)}</div>
-      <div className="company-picker__options">{matches.map(company => <button key={company.ticker} type="button" onClick={() => { onSelect(company.ticker); setOpen(false); setQuery(""); }}><strong>{company.name}</strong><small>{company.ticker} · {company.sector}</small></button>)}{!matches.length ? <p>No matching company.</p> : null}</div>
+      <div className="company-picker__options">{searching && !matches.length ? <p className="muted small">Searching NSE/BSE companies…</p> : null}{matches.map(company => <button key={company.ticker} type="button" onClick={() => { onSelect(company.ticker); setOpen(false); setQuery(""); }}><strong>{company.name}</strong><small>{company.ticker} · {company.sector}</small></button>)}{!searching && !matches.length ? <p>No matching company.</p> : null}</div>
     </div> : null}
   </div>;
 }
@@ -179,6 +202,14 @@ export default function App() {
     });
   }, [pushToast]);
   useEffect(() => { const key = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen(value => !value); } }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, []);
+  const mergeDiscoveredCompanies = useCallback((found: CompanyInfo[]) => {
+    if (!found.length) return;
+    setCompanies(current => {
+      const seen = new Set(current.map(c => c.ticker));
+      const additions = found.filter(c => !seen.has(c.ticker));
+      return additions.length ? [...current, ...additions] : current;
+    });
+  }, []);
   const navigate = (destination: Destination) => setTab(destination);
   const rejectedCount = run?.quarantined_items.length ?? 0;
   const metrics = run?.execution_metrics;
@@ -192,7 +223,7 @@ export default function App() {
       <nav className="rail__nav">{NAV.map(item => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "rail__item rail__item--active" : "rail__item"} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><Icon size={19} strokeWidth={1.9} /><span>{item.label}</span>{item.id === "rejected" && rejectedCount ? <em>{rejectedCount}</em> : null}</button>; })}</nav>
       <div className="rail__bottom"><Pill tone={health?.agents.mode === "live" ? "verified" : "neutral"} dot>{health?.agents.mode === "live" ? "Live agents" : "Research desk"}</Pill><ThemeToggle theme={theme} onToggle={toggleTheme} /><small>Indian equity research · paper only</small></div></aside>
     <div className="workspace"><header className="topbar"><button type="button" className="topbar__home" aria-label="Go to home page" onClick={() => setTab("landing")}><Home size={20} /><span>Home</span></button><div className="topbar__intro"><p className="eyebrow">RESEARCH WORKSPACE / {NAV.find(item => item.id === tab)?.label.toUpperCase()}</p><h1>{tab === "research" ? "Research desk" : NAV.find(item => item.id === tab)?.label}</h1></div>
-      <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
+      <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} onDiscover={mergeDiscoveredCompanies} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
       {settingsOpen ? <div className="settings-popover"><label htmlFor="gemini-api-key">Gemini API key (optional)</label><input id="gemini-api-key" type="password" autoComplete="off" value={geminiApiKey} onChange={event => setGeminiApiKey(event.target.value)} placeholder="Paste a Gemini API key" /><p>Held in this tab only. Sent for new research and shock reruns; cleared on reload.</p></div> : null}</header>
       <div className="status-strip">{run?.mode === "live" ? <Pill tone="verified" dot>LIVE MODEL</Pill> : null}<Pill>Delayed data, not real-time</Pill><Pill>{health?.storage.backend ?? "Storage unavailable"}</Pill>{metrics ? <Tooltip label={metrics.note}><Pill tone="accent">{metrics.elapsed_ms} ms · {metrics.llm_requests} calls · ~{metrics.estimated_tokens} tokens{metrics.debate_cache_hit ? " · cache hit" : ""}</Pill></Tooltip> : null}</div>
       {booting ? <Spinner label="Connecting to the research API…" /> : null}{bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}{runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}

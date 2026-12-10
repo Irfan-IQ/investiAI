@@ -75,7 +75,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
 
-  companies: () => request<CompanyInfo[]>("/api/companies"),
+  companies: (query?: string) =>
+    request<CompanyInfo[]>(query?.trim() ? `/api/companies?q=${encodeURIComponent(query.trim())}` : "/api/companies"),
 
   createRun: (ticker: string, geminiApiKey?: string) =>
     request<ResearchRun>("/api/research/runs", {

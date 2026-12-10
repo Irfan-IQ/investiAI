@@ -35,7 +35,7 @@ from app.services.research.intelligence import assess_confidence, build_dependen
 from app.services.ingestion.base import RawDocument
 from app.services.ingestion.filings import FilingProviderError
 from app.services.ingestion.http_fetch import UnsafeUrlError, assert_safe_url
-from app.services.ingestion.market_data import PriceHistory, ProviderError
+from app.services.ingestion.market_data import MarketDataService, PriceHistory, ProviderError, resolve_indian_company
 from app.services.ingestion.news import NewsProviderError
 
 
@@ -124,10 +124,11 @@ class ResearchPipeline:
     ) -> ResearchRun:
         started = time.monotonic()
         company = self._settings.company(ticker)
+        if company is None and isinstance(self._market, MarketDataService):
+            company = resolve_indian_company(ticker)
         if company is None:
             raise UnknownCompanyError(
-                f"'{ticker}' is not in the configured universe: "
-                + ", ".join(c.ticker for c in self._settings.companies)
+                f"'{ticker}' is not a recognised NSE/BSE equity or in the configured universe."
             )
 
         run = ResearchRun(

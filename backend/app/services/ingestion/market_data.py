@@ -7,17 +7,97 @@ Provider failures surface as ProviderError, never as silent fixtures.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import timezone
 
+import httpx
 import numpy as np
 import pandas as pd
 
 from app.config import Settings
 from app.schemas.common import Mode, utc_now
-from app.schemas.research import MarketObservation
+from app.schemas.research import CompanyInfo, MarketObservation
 
 TRADING_DAYS_PER_YEAR = 252
+_INDIAN_TICKER_RE = re.compile(r"^[A-Z0-9&._-]{1,24}\.(NS|BO)$")
+_DYNAMIC_COMPANY_CACHE: dict[str, CompanyInfo] = {}
+
+
+def search_indian_companies(query: str, limit: int = 20) -> list[CompanyInfo]:
+    """Search Yahoo Finance for Indian equities (.NS / .BO) matching query."""
+    cleaned = query.strip()
+    if len(cleaned) < 2:
+        return []
+    try:
+        response = httpx.get(
+            "https://query1.finance.yahoo.com/v1/finance/search",
+            params={"q": cleaned, "quotesCount": 25, "newsCount": 0, "enableFuzzyQuery": "true"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=4.0,
+        )
+        response.raise_for_status()
+        quotes = response.json().get("quotes") or []
+    except Exception:
+        return []
+
+    results: list[CompanyInfo] = []
+    seen: set[str] = set()
+    for quote in quotes:
+        symbol = str(quote.get("symbol") or "").upper()
+        if not _INDIAN_TICKER_RE.match(symbol):
+            continue
+        if quote.get("quoteType") not in {None, "EQUITY"}:
+            continue
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        name = str(quote.get("shortname") or quote.get("longname") or symbol).strip()
+        sector = str(quote.get("sectorDisp") or quote.get("sector") or "Indian Equities").strip()
+        info = CompanyInfo(
+            ticker=symbol,
+            name=name,
+            sector=sector,
+            news_query=f'"{name}" stock NSE',
+            official_domain=None,
+        )
+        _DYNAMIC_COMPANY_CACHE[symbol] = info
+        results.append(info)
+        if len(results) >= limit:
+            break
+    return results
+
+
+def resolve_indian_company(ticker: str) -> CompanyInfo | None:
+    """Resolve any valid .NS/.BO ticker dynamically via cache or yfinance."""
+    upper = ticker.strip().upper()
+    if not _INDIAN_TICKER_RE.match(upper):
+        return None
+    if upper in _DYNAMIC_COMPANY_CACHE:
+        return _DYNAMIC_COMPANY_CACHE[upper]
+    matches = search_indian_companies(upper, limit=10)
+    for item in matches:
+        if item.ticker.upper() == upper:
+            return item
+    try:
+        import yfinance as yf
+
+        raw_info = yf.Ticker(upper).info or {}
+        name = raw_info.get("shortName") or raw_info.get("longName")
+        if not name:
+            return None
+        sector = raw_info.get("sector") or "Indian Equities"
+        info = CompanyInfo(
+            ticker=upper,
+            name=str(name).strip(),
+            sector=str(sector).strip(),
+            news_query=f'"{name}" stock NSE',
+            official_domain=None,
+        )
+        _DYNAMIC_COMPANY_CACHE[upper] = info
+        return info
+    except Exception:
+        return None
 
 
 class ProviderError(RuntimeError):
