@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Minus, X } from "lucide-react";
-import type { CompanyInfo, ResearchRun } from "../types/contracts";
+import type { MarketObservation, ResearchRun } from "../types/contracts";
 import {
   Card,
   EmptyState,
@@ -13,12 +13,59 @@ import { GlassCard, Pill, SignalLine, StatCount } from "../components/ui";
 import { PipelineStepper } from "../components/PipelineStepper";
 
 interface Props {
-  companies: CompanyInfo[];
   selected: string;
-  onSelect: (ticker: string) => void;
-  onRun: () => void;
   running: boolean;
   run: ResearchRun | null;
+}
+
+/**
+ * Builds a five-point cumulative price path normalised to today = 100 from the
+ * observation's 1/5/20/60-day returns. Each is a return against today, so the
+ * historical price is `today / (1 + return)`. Missing points are skipped.
+ */
+function MiniSparkline({ observation }: { observation: MarketObservation }) {
+  const points = useMemo(() => {
+    const anchors: { label: string; daysAgo: number; ret: number | null }[] = [
+      { label: "60d ago", daysAgo: 60, ret: observation.return_60d },
+      { label: "20d ago", daysAgo: 20, ret: observation.return_20d },
+      { label: "5d ago", daysAgo: 5, ret: observation.return_5d },
+      { label: "1d ago", daysAgo: 1, ret: observation.return_1d },
+      { label: "today", daysAgo: 0, ret: 0 },
+    ];
+    return anchors
+      .filter(a => a.ret !== null)
+      .map(a => ({ label: a.label, daysAgo: a.daysAgo, price: 100 / (1 + (a.ret as number)) }));
+  }, [observation]);
+  if (points.length < 2) return null;
+
+  const w = 120;
+  const h = 34;
+  const padY = 3;
+  const prices = points.map(p => p.price);
+  const minP = Math.min(...prices);
+  const maxP = Math.max(...prices);
+  const range = Math.max(maxP - minP, 1e-9);
+  const n = points.length;
+  const stepX = n > 1 ? w / (n - 1) : 0;
+  const coords = points.map((p, i) => [i * stepX, h - padY - ((p.price - minP) / range) * (h - padY * 2)]);
+  const path = coords.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+  const areaPath = `${path} L${coords[coords.length - 1][0].toFixed(1)} ${h} L0 ${h} Z`;
+  const last = coords[coords.length - 1];
+  const rising = points[points.length - 1].price >= points[0].price;
+  const stroke = rising ? "#087e5f" : "#b12c55";
+  const fill = rising ? "rgba(8, 126, 95, .18)" : "rgba(177, 44, 85, .18)";
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      className="market-sparkline"
+      role="img"
+      aria-label={`Price trend over ${points[0].daysAgo} trading days, ${rising ? "up" : "down"} overall`}
+    >
+      <path d={areaPath} fill={fill} />
+      <path d={path} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={last[0]} cy={last[1]} r="2.2" fill={stroke} />
+    </svg>
+  );
 }
 
 /**
@@ -107,11 +154,8 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
         <div className="forecast-hero__copy"><p className="eyebrow">THE FORECAST</p><h3>{run.company_name ?? run.ticker} has a {formatPercent(probability, 1)} historical estimate to beat {forecast.benchmark} over {forecast.horizon_trading_days} trading days.</h3><div className="forecast-hero__badges"><Pill tone="accent">{forecast.direction}</Pill><Pill tone={forecast.calibration_status === "backtested" ? "verified" : "warn"}>{forecast.calibration_status}</Pill></div><p>{forecast.event}</p></div>
       </div>
       {diagnostics ? <div className="brier-compare"><span>Holdout Brier · lower is better</span><div><label>Model {diagnostics.model_brier_score ?? "unavailable"}</label><span className="brier-compare__track"><i style={{ width: `${Math.min(100, (diagnostics.model_brier_score ?? 0) * 200)}%` }} /></span></div><div><label>Baseline {diagnostics.baseline_brier_score ?? "unavailable"}</label><span className="brier-compare__track"><i style={{ width: `${Math.min(100, (diagnostics.baseline_brier_score ?? 0) * 200)}%` }} /></span></div><small>{diagnostics.sample_size} sample windows · {diagnostics.validation_rows ?? "unavailable"} holdout windows</small></div> : null}
+      {/* The gauge above already shows the probability; the row below covers the dimensions beside it. */}
       <div className="metric-row">
-        <div className="metric metric--big">
-          <span className="metric__label">Probability</span>
-          <span className="metric__value">{formatPercent(forecast.probability, 1)}</span>
-        </div>
         <div className="metric">
           <span className="metric__label">Horizon</span>
           <span className="metric__value">{forecast.horizon_trading_days} sessions</span>
@@ -218,7 +262,7 @@ export function ResearchDashboard({
   running,
   run,
 }: Props) {
-  const evidenceById = new Map((run?.evidence ?? []).map((e) => [e.id, e]));
+  const evidenceById = useMemo(() => new Map((run?.evidence ?? []).map((e) => [e.id, e])), [run?.evidence]);
   const [dismissed, setDismissed] = useState<{ runId: string | undefined; items: string[] }>({ runId: undefined, items: [] });
   const warnings = (run?.warnings ?? []).filter(warning => dismissed.runId !== run?.id || !dismissed.items.includes(warning));
 
@@ -259,40 +303,19 @@ export function ResearchDashboard({
 
           {run.observation ? (
             <Card title="Market observation">
+              <div className="market-head">
+                <div className="market-head__price">
+                  <span className="market-head__label">Last close · {run.observation.session_date}</span>
+                  <strong>₹{run.observation.last_close.toLocaleString("en-IN")}</strong>
+                </div>
+                <MiniSparkline observation={run.observation} />
+              </div>
               <div className="market-grid">
                 {([
                   ["1 day", run.observation.return_1d], ["5 days", run.observation.return_5d],
                   ["20 days", run.observation.return_20d], ["60 days", run.observation.return_60d],
                   ["vs NIFTY 50", run.observation.relative_return_20d], ["20d vol · annualised", run.observation.volatility_20d_annualised],
                 ] as const).map(([label, value]) => <div key={label} className="market-tile"><span className="market-tile__label">{label}</span><strong className={value === null ? "" : value > 0 ? "market-tile__positive" : value < 0 ? "market-tile__negative" : ""}>{value === null ? "unavailable" : <StatCount value={value * 100} digits={2} suffix="%" />}{value !== null ? value > 0 ? <ArrowUpRight size={15} /> : value < 0 ? <ArrowDownRight size={15} /> : <Minus size={15} /> : null}</strong></div>)}
-              </div>
-              <div className="metric-row">
-                <div className="metric">
-                  <span className="metric__label">Last close</span>
-                  <span className="metric__value">
-                    ₹{run.observation.last_close.toLocaleString("en-IN")}
-                  </span>
-                </div>
-                <div className="metric">
-                  <span className="metric__label">Session</span>
-                  <span className="metric__value">{run.observation.session_date}</span>
-                </div>
-                <div className="metric">
-                  <span className="metric__label">20d return</span>
-                  <span className="metric__value">{formatPercent(run.observation.return_20d)}</span>
-                </div>
-                <div className="metric">
-                  <span className="metric__label">vs {run.observation.benchmark}</span>
-                  <span className="metric__value">
-                    {formatPercent(run.observation.relative_return_20d)}
-                  </span>
-                </div>
-                <div className="metric">
-                  <span className="metric__label">Volatility (ann.)</span>
-                  <span className="metric__value">
-                    {formatPercent(run.observation.volatility_20d_annualised)}
-                  </span>
-                </div>
               </div>
               <p className="muted small">{run.observation.data_note}</p>
             </Card>
