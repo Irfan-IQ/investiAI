@@ -244,10 +244,12 @@ export function ResearchDashboard({
               Status {run.status} · updated {formatTimestamp(run.updated_at)}
               {run.previous_run_id ? ` · reran from ${run.previous_run_id}` : ""}
             </p>
-            <p className="muted small">
-              Analyst conclusions: {run.execution_metrics.debate_cache_hit ? "reused from unchanged verified inputs" : run.mode === "fixture" ? "deterministic fixture" : "new model calls"}.
-              Model requests this run: {run.execution_metrics.llm_requests}. Estimated tokens: {run.execution_metrics.estimated_tokens}.
-            </p>
+            {run.execution_metrics ? (
+              <p className="muted small">
+                Analyst conclusions: {run.execution_metrics.debate_cache_hit ? "reused from unchanged verified inputs" : run.mode === "fixture" ? "deterministic fixture" : "new model calls"}.
+                Model requests this run: {run.execution_metrics.llm_requests}. Estimated tokens: {run.execution_metrics.estimated_tokens}.
+              </p>
+            ) : null}
             {run.confidence ? (
               <div className="confidence-panel"><div><strong>Research sufficiency</strong><Pill tone={run.confidence.abstain ? "warn" : "accent"}>{run.confidence.assessment}{run.confidence.abstain ? " · abstain" : ""}</Pill></div><div className="confidence-segments" aria-label={`Research sufficiency: ${run.confidence.assessment}`}>{Array.from({ length: 5 }, (_, index) => <span key={index} className={index < Math.min(5, Math.max(1, run.confidence!.verified_documents)) ? "confidence-segments__filled" : ""} />)}</div><p className="muted small">{run.confidence.note}</p><ul className="reasons">{run.confidence.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul></div>
             ) : null}

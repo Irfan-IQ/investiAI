@@ -1,126 +1,30 @@
 @import "tailwindcss";
 
+/* Additive design tokens on top of the Aurora Signal :root defined further down. */
 :root {
-  /* Base palette (neutrals) */
-  --n-0: #06090d;
-  --n-1: #0b1016;
-  --n-2: #10161f;
-  --n-3: #161d28;
-  --n-4: #1d2633;
-  --n-5: #26313f;
-  --n-6: #35455a;
-  --n-7: #5a6b82;
-  --n-8: #94a3b8;
-  --n-9: #cbd5e1;
-  --n-10: #e6edf3;
-
-  /* Semantic surfaces */
-  --bg: var(--n-1);
-  --bg-elevated: var(--n-2);
-  --surface: var(--n-3);
-  --surface-2: var(--n-4);
-  --surface-3: var(--n-5);
-  --border: #273141;
-  --border-strong: #35455a;
-  --text: var(--n-10);
-  --muted: var(--n-8);
-  --muted-2: var(--n-7);
-
-  /* Brand + status */
-  --accent: #5aa6ff;
-  --accent-2: #8b7bff;
-  --accent-ink: #061020;
-  --ok: #3fd27a;
-  --warn: #f0b429;
-  --bad: #ff5c6a;
-  --info: #5aa6ff;
-
-  /* Role tints (Phase 6 will consume) */
-  --bull: #3fd27a;
-  --bear: #ff5c6a;
-  --quant: #a78bff;
-  --judge: #5aa6ff;
-
-  /* Gradients */
-  --grad-brand: linear-gradient(135deg, #5aa6ff 0%, #8b7bff 100%);
-  --grad-surface: linear-gradient(180deg, rgba(90, 166, 255, 0.04), rgba(139, 123, 255, 0.02));
-  --grad-header: radial-gradient(
-      1200px 300px at 20% -10%,
-      rgba(90, 166, 255, 0.18),
-      transparent 60%
-    ),
-    radial-gradient(900px 260px at 90% -20%, rgba(139, 123, 255, 0.14), transparent 60%);
-  --grad-ok: linear-gradient(135deg, #2bb673, #3fd27a);
-  --grad-bad: linear-gradient(135deg, #e63946, #ff5c6a);
-  --grad-warn: linear-gradient(135deg, #d99318, #f0b429);
-
-  /* Shadows (layered for depth) */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 1px rgba(0, 0, 0, 0.18);
-  --shadow-2: 0 4px 10px -2px rgba(0, 0, 0, 0.45), 0 2px 4px -1px rgba(0, 0, 0, 0.3);
-  --shadow-3: 0 12px 24px -8px rgba(0, 0, 0, 0.55), 0 4px 10px -3px rgba(0, 0, 0, 0.35);
-  --shadow-glow-accent: 0 0 0 1px rgba(90, 166, 255, 0.35),
-    0 8px 28px -10px rgba(90, 166, 255, 0.55);
-  --shadow-glow-ok: 0 0 0 1px rgba(63, 210, 122, 0.3),
-    0 8px 20px -10px rgba(63, 210, 122, 0.5);
-  --shadow-glow-bad: 0 0 0 1px rgba(255, 92, 106, 0.3),
-    0 8px 20px -10px rgba(255, 92, 106, 0.5);
-
-  /* Radii */
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
-
-  /* Spacing scale */
-  --sp-1: 0.25rem;
-  --sp-2: 0.5rem;
-  --sp-3: 0.75rem;
-  --sp-4: 1rem;
-  --sp-5: 1.5rem;
-  --sp-6: 2rem;
-  --sp-7: 3rem;
-
-  /* Motion tokens */
+  /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --dur-fast: 140ms;
   --dur-med: 240ms;
   --dur-slow: 420ms;
-  --dur-xslow: 700ms;
 
-  /* Typography */
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-
-  color-scheme: dark;
-  font-family: var(--font-sans);
-  background: var(--bg);
-  color: var(--text);
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv11", "ss01", "ss03";
+  /* Role tints used by the debate */
+  --bull: #087e5f;
+  --bear: #b12c55;
+  --quant: #6045d9;
+  --judge: #2a4ab3;
 }
 
 * {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background:
-    radial-gradient(1400px 600px at 15% -10%, rgba(90, 166, 255, 0.07), transparent 60%),
-    radial-gradient(1200px 500px at 90% -15%, rgba(139, 123, 255, 0.055), transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
-  min-height: 100vh;
-}
-
-/* Custom scrollbar for a less-OS look */
+/* Thin scrollbars, tuned to Aurora's light palette. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-color: #c8bfe0 transparent;
 }
 *::-webkit-scrollbar {
   width: 10px;
@@ -130,19 +34,19 @@ body {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+  background: #c8bfe0;
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-2);
+  background: #9f90c9;
   background-clip: content-box;
 }
 
 ::selection {
-  background: rgba(90, 166, 255, 0.35);
-  color: #fff;
+  background: rgba(96, 69, 217, 0.22);
+  color: #22203a;
 }
 
 /* Visible only to assistive technology. */
@@ -982,3 +886,52 @@ body { background: var(--bg); }
 @media (max-width: 600px) { .intro-badge { width: 70px; height: 70px; left: calc(50% - 35px); top: calc(50% - 98px); border-radius: 20px; } .intro-badge svg { width: 44px; } .intro-wordmark { top: calc(50% - 10px); } .intro-tagline { top: calc(50% + 54px); } .intro-word { max-width: 40vw; padding: 6px 8px; } .intro-splash--short .intro-badge, .intro-splash--reduced .intro-badge { top: calc(50% - 88px); } .intro-splash--short .intro-wordmark, .intro-splash--reduced .intro-wordmark { top: calc(50% - 2px); } .intro-splash--short .intro-tagline, .intro-splash--reduced .intro-tagline { top: calc(50% + 54px); } .landing-headline-mask { white-space: normal; } }
 @media (prefers-reduced-motion: reduce) { .intro-word__pieces i, .intro-wordmark--static, .intro-tagline__shimmer { animation: none !important; } .intro-landing--revealing { transition: none; } }
 @media (max-width: 650px) { .topbar__home { display: inline-flex; } .topbar__intro { flex: 1; } }
+
+/* Phase 2 — mobile refinements.
+   Bottom nav overflowed at 375px and the rejected-float sat on top of the footer. */
+@media (max-width: 650px) {
+  .rail__item { position: relative; overflow: hidden; min-width: 0; }
+  .rail__item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Unread-count badge as a corner dot on the nav icon, replacing the floating button on mobile. */
+  .rail__item em {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: 3px;
+    right: calc(50% - 22px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    margin: 0;
+    background: #c5446c;
+    color: #fff;
+    border-radius: 999px;
+    font-size: .54rem;
+    font-style: normal;
+    font-weight: 800;
+    line-height: 1;
+    z-index: 1;
+  }
+  /* Floating rejected button overlaps the footer and duplicates the bottom-nav badge. */
+  .rejected-float { display: none; }
+  /* Icon-only home button so the topbar row fits beside the title. */
+  .topbar__home span { display: none; }
+  .topbar__home {
+    padding: 8px;
+    min-width: 42px;
+    min-height: 42px;
+    justify-content: center;
+  }
+  /* The disclaimer ribbon keeps the single long sentence on two lines; shrink the leading. */
+  .disclaimer-ribbon { line-height: 1.3; padding: 6px 14px; }
+  /* Settings popover can clip the right edge of the viewport. */
+  .settings-popover { right: 0; left: 0; width: auto; max-width: none; }
+  /* Workspace padding-bottom of 112px let a long footer slip behind the fixed bottom nav.
+     The tallest footer (ShockLab, Portfolio disclosures) runs ~85px; the nav is 66px. */
+  .workspace { padding-bottom: 190px; }
+}
+
