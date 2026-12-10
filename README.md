@@ -2,7 +2,7 @@
 
 ### Find the signal. Ignore the noise.
 
-InvestiAI is our evidence-led research desk for Indian equities, built for PromptWaves 2026 and its **Signal in the Noise** challenge. It gathers market observations and source documents, challenges them through independent analyst views, publishes a testable forecast, and builds a constrained **paper** portfolio. Readers can open the passage behind a claim and see which inputs were rejected.
+InvestiAI is an evidence-led research desk for Indian equities. It brings market observations, company documents and news into one workflow, checks what can be supported, and lets independent analyst views challenge each other before a conclusion is published. The result includes a testable forecast, a constrained **paper** portfolio and a clear trail back to the sources.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Open%20InvestiAI-6847d4)](https://investi-ai-tau.vercel.app) [![Watch Demo Video](https://img.shields.io/badge/Watch%20Demo-YouTube-dc3959)](https://www.youtube.com/watch?v=FIEOKa_2MOI) ![React](https://img.shields.io/badge/React%20%2B%20Vite-Frontend-51bfd5) ![FastAPI](https://img.shields.io/badge/FastAPI-Python%20API-23977a)
 
@@ -14,13 +14,13 @@ InvestiAI is our evidence-led research desk for Indian equities, built for Promp
 
 ## The problem
 
-The PromptWaves Participant Handbook asks teams to build an AI research desk that can work with Indian market data while resisting rumours, unsupported claims and hidden instructions. First-time investors often see a convincing headline before they see its source. A polished summary can be misleading if its numbers are invented, its citations are vague, or a planted story changes the conclusion.
+For someone new to investing, it can be hard to tell a useful market signal from a persuasive story. Prices, filings and news arrive from different places and at different times. Social posts and headlines can spread faster than their underlying evidence, while an AI summary may sound certain even when its numbers or citations cannot be checked.
 
-Our response was to make **verification visible**. The app distinguishes a retrieved source from an unverified feed item, shows the exact passage used for a factual claim, and keeps the statistical forecast separate from an event-based hypothetical scenario. Judges can submit an arbitrary item in Market Shock Lab and see whether it was admitted or quarantined.
+We built InvestiAI around a simple rule: **a claim should be inspectable before it influences a decision**. The app keeps source passages and timestamps, separates verified evidence from unverified feed items, and shows why a suspicious item was excluded. It also keeps the statistical forecast separate from hypothetical event scenarios, so a dramatic headline cannot quietly rewrite a measured probability.
 
 ## What we built
 
-1. Choose a supported NSE company and run research. The backend requests adjusted stock and NIFTY 50 history, attributed news, and any discoverable official filing. The configured company names are real NSE-listed issuers; the filing discovery service currently has official investor-page starting points for five of them. Each retrieved record carries source and retrieval metadata.
+1. Choose a supported NSE company and run research. The backend requests adjusted stock and NIFTY 50 history, attributed news, and any discoverable official filing. Each retrieved record carries source and retrieval metadata.
 2. Evidence checks inspect provenance, duplication, corroboration, suspicious promotion and prompt injection. Unverified or malicious items are quarantined before the analysts receive context.
 3. Bull, Bear and Quant analysts produce separate reports, challenge one another in a bounded rebuttal round, and pass their arguments to a separate Judge. Claims are checked against retrieved evidence IDs and supporting passages before publication.
 4. A deterministic forecasting engine estimates whether the stock will outperform NIFTY 50 over the next **20 trading sessions**. It reports method, sample size, a chronological validation result, Brier score comparisons and limitations. If history is insufficient, it says so.
@@ -39,11 +39,11 @@ Our response was to make **verification visible**. The app distinguishes a retri
 | Explain | Beginner-language thesis, uncertainty, a visible glossary, browser speech synthesis when available and risk disclosure. Hindi output appears only if the API provides a translation. |
 | Interface | Responsive workspace, keyboard command palette, accessible navigation, reduced-motion intro and light/dark theme switch. |
 
-## PromptWaves requirement coverage
+## Capabilities at a glance
 
-The handbook lists eight required capabilities and a live Market Shock judging round. **Implemented** below means the path exists in this repository and has offline coverage; it does not imply every external provider or hosted model has been validated in the deployed environment.
+This table shows what the application currently does and where its limits are. **Implemented** means the path exists in this repository and has offline coverage; it does not imply every external provider or hosted model has been validated in the deployed environment.
 
-| Hackathon requirement | InvestiAI implementation | Status |
+| Capability | InvestiAI implementation | Status |
 | --- | --- | --- |
 | Research filings, prices, news and sentiment | Adjusted NSE/NIFTY history via yfinance, Google News RSS headline/summary ingestion, deterministic sentiment over verified evidence, and official filing discovery from five real company investor sites; explicit filing URLs are also supported. | **Partial in source coverage:** automatic filing discovery is limited to those five starting sites, and current site availability varies. |
 | Three or more debating agents and a Judge | Independent Bull, Bear and Quant reports, one cross-examination round, separate Judge thesis. | **Implemented in code;** live hosted-model behavior needs credentialed validation. |
@@ -53,22 +53,22 @@ The handbook lists eight required capabilities and a live Market Shock judging r
 | Risk-managed paper portfolio | Deterministic long-only allocation, position/sector/cash constraints, drawdown intervention and stress scenarios. | **Implemented;** no broker or real-trade path. |
 | Explain to a beginner | Plain-language summary, uncertainty, glossary, source drill-down and optional browser voice. | **Implemented;** Indian-language text requires a backend translation, which is not guaranteed. |
 | Stay within guardrails | Educational disclosure, paper-only workflow, no promised returns and distinct labels for live, fixture and hypothetical outputs. | **Implemented in code and UI.** |
-| Live Market Shock judging | Judges can submit arbitrary text and an optional URL, then rerun verification and research with a before/after audit. | **Implemented in code;** deployed provider behavior has not been independently verified here. |
+| Event injection and reanalysis | A user can submit arbitrary text and an optional URL, then rerun verification and research with a before/after audit. | **Implemented in code;** deployed provider behavior has not been independently verified here. |
 
-## Beyond the brief
+## Why we designed it this way
 
 - **Evidence lineage:** the dependency graph connects published claims to passages; impact and audit APIs show which conclusions might need review if a source is questioned.
 - **Honest counterfactuals:** Shock Lab shows the actual accepted or rejected path without inventing an outcome for an unverified event. Rejected inputs can reuse a previous validated debate only when trusted inputs have not changed.
 - **Research sufficiency:** qualitative confidence diagnostics can abstain from a firm thesis when evidence is thin. This is not a calibrated confidence probability.
 - **Forecast discipline:** the optional logistic model uses lagged features, chronological validation and a horizon-sized purge. The historical base rate remains visible, and hypothetical scenario rules are labelled separately.
 - **Portfolio reassessment:** an accepted shock can produce before/after allocations, exposure and stress results while enforcing the same constraints. Paper NAV monitoring distinguishes observed marks from hindsight simulation.
-- **Operational controls:** bounded model requests, retries, concurrent research admission and API rate limits help keep the demo within provider quotas.
+- **Operational controls:** bounded model requests, retries, concurrent research admission and API rate limits help keep provider use within configured quotas.
 
 ## Video demonstration
 
 [![Watch the InvestiAI demonstration on YouTube](https://img.youtube.com/vi/FIEOKa_2MOI/hqdefault.jpg)](https://www.youtube.com/watch?v=FIEOKa_2MOI)
 
-The [demo video](https://www.youtube.com/watch?v=FIEOKa_2MOI) presents the application and its research workflow. The YouTube link and thumbnail were supplied by the team; their current availability could not be checked from this environment.
+The [demo video](https://www.youtube.com/watch?v=FIEOKa_2MOI) presents the application and its research workflow. Its current availability could not be checked from this environment.
 
 ## Application showcase
 
@@ -90,7 +90,7 @@ The main research desk preview appears at the top of this README.
 
 ```mermaid
 flowchart LR
-  User[Browser user / judge] --> UI[React + Vite frontend]
+  User[Browser user] --> UI[React + Vite frontend]
   UI -->|JSON over HTTP| API[FastAPI routes]
   API --> Pipeline[Research orchestrator]
   Pipeline --> Market[yfinance: stock + NIFTY history]
@@ -178,7 +178,7 @@ The last recorded backend release gate in [`FINAL_AUDIT.md`](FINAL_AUDIT.md) was
 
 ## Deployment
 
-The team supplied these deployment addresses:
+Application addresses:
 
 - **Frontend, Vercel:** https://investi-ai-tau.vercel.app
 - **Backend, Render:** https://investiai-vguu.onrender.com
@@ -186,14 +186,14 @@ The team supplied these deployment addresses:
 
 The Vite frontend sends JSON requests to the FastAPI backend using `VITE_API_BASE_URL`. Set that frontend build variable to the Render API origin, without a trailing `/api`, and allow the exact Vercel origin in backend `CORS_ORIGINS`. On the backend, configure `APP_ENVIRONMENT=production`, `MONGODB_URI` and `MONGODB_DATABASE`; model keys and API budgets are optional environment variables. [`backend/Dockerfile`](backend/Dockerfile) supplies a one-worker API container and a health check. With no configured MongoDB, development uses memory; a configured but unavailable production MongoDB fails health checking.
 
-The application and video URLs were provided for the submission, but external access could not be confirmed while editing this README. Before judging, open the frontend, `/api/health`, one real research run, and the video from a public network. A live hosted-model and current filing-site check also remain necessary; this documentation edit makes no paid API calls.
+External access could not be confirmed while editing this README. Before relying on a deployment, open the frontend, `/api/health`, one real research run, and the video from a public network. A live hosted-model and current filing-site check also remain necessary; this documentation edit makes no paid API calls.
 
 ## What we would improve next
 
-Broader official filing discovery beyond the five configured investor-page starters, deeper article access where licensing permits, and a longer walk-forward forecast evaluation would make the research stronger. These are **future work**, not features claimed for this submission. Shared gateway quotas and authentication would be needed for a larger public deployment.
+Broader official filing discovery beyond the five configured investor-page starters, deeper article access where licensing permits, and a longer walk-forward forecast evaluation would make the research stronger. These are **future work**, not current features. Shared gateway quotas and authentication would be needed for a larger public deployment.
 
 ## Developers and AI assistance
 
 **Developers:** Adhitya R · Siddharth Krishna S · Irfan Ul Haq N
 
-OpenAI Codex and Claude Code assisted development and review in selected areas. Models, data sources and fixture behavior are disclosed above, as required by the PromptWaves handbook.
+OpenAI Codex and Claude Code assisted development and review in selected areas. This project was built for the PromptWaves **Signal in the Noise** challenge; the models, data sources and development-mode behavior are documented above.
