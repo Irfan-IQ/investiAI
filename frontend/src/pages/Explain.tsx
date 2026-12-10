@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { BookOpenText, CircleHelp, Pause, Play, ShieldAlert, Square, Volume2 } from "lucide-react";
+import { BookOpenText, Pause, Play, ShieldAlert, Square, Volume2 } from "lucide-react";
 import type { ResearchRun } from "../types/contracts";
 import { EmptyState, ModeBadge } from "../components/common";
 import { CitationChip } from "../components/evidence";
 import { GlassCard, Tooltip } from "../components/ui";
 
 const TERMS = [
-  ["Volatility", "How much a stock's price has moved up and down over a period."],
-  ["Benchmark", "A reference index, such as NIFTY 50, used to compare a stock's return."],
-  ["Brier score", "A measure of probability forecast error; lower is better."],
-  ["Drawdown", "The fall from a previous portfolio high to a later low."],
-  ["Calibration", "Whether events forecast at a given probability occurred about that often historically."],
+  ["Volatility", "How much a share price moves up and down. Bigger swings mean higher volatility."],
+  ["Benchmark", "A comparison point. Here we compare a stock with the NIFTY 50 index over the same period."],
+  ["Brier score", "A score for probability forecasts. It compares predicted chances with what happened; lower is better."],
+  ["Drawdown", "How far a portfolio has fallen from its earlier highest value. A fall from ₹100,000 to ₹90,000 is a 10% drawdown."],
+  ["Calibration", "A check of past forecasts: did outcomes given a 70% chance happen about 70% of the time?"],
 ] as const;
 const splitSentences = (text: string) => text.match(/[^.!?।]+[.!?।]?/g)?.map(sentence => sentence.trim()).filter(Boolean) ?? [text];
 export function Explain({ run }: { run: ResearchRun | null }) {
@@ -57,7 +57,7 @@ export function Explain({ run }: { run: ResearchRun | null }) {
     <div className="explain-two"><GlassCard><p className="eyebrow">WHAT COULD GO WRONG</p><h2>Reasons to stay cautious</h2>{run.thesis.key_disagreements.length ? <ul className="reasons">{run.thesis.key_disagreements.map(item => <li key={item}>{item}</li>)}</ul> : <p className="muted">No specific disagreement was recorded.</p>}{run.forecast?.limitations.length ? <ul className="reasons">{run.forecast.limitations.map(item => <li key={item}>{item}</li>)}</ul> : null}</GlassCard><GlassCard><p className="eyebrow">WHAT WE DON'T KNOW</p><h2>Uncertainty</h2><p>{run.thesis.uncertainty || "No uncertainty statement was returned."}</p><p className="muted small">Forecast method: {run.forecast?.method ?? "unavailable"}. Calibration: {run.forecast?.calibration_status ?? "unavailable"}.</p></GlassCard></div>
     <GlassCard><p className="eyebrow">WHY WE THINK SO</p><h2>Open the supporting passages</h2>{citationIds.length ? <div className="explain-citations">{citationIds.map(id => <CitationChip key={id} evidenceId={id} evidenceById={evidenceById} runId={run.id} />)}</div> : <p className="muted">No supported citation was returned. Treat the thesis as limited.</p>}<p className="muted small">Citations open the source passage, locator, retrieval time and verification reasons.</p></GlassCard>
     <GlassCard><p className="eyebrow">CONFIDENCE DIAGNOSTICS</p><h2>How much evidence is behind this?</h2>{confidence ? <><div className="explain-confidence"><span className={`explain-confidence__level explain-confidence__level--${confidence.assessment}`}>{confidence.assessment}</span><div><strong>{confidence.abstain ? "The desk abstained from a firm conclusion." : `The desk rated this research view ${confidence.assessment}.`}</strong><p>{confidence.verified_documents} verified records · {confidence.independent_publishers} independent publishers · {confidence.quarantined_items} quarantined items</p></div></div>{confidence.reasons.length ? <ul className="reasons">{confidence.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : null}<p className="muted small">{confidence.note}</p></> : <p className="muted">Confidence diagnostics unavailable.</p>}</GlassCard>
-    <GlassCard><p className="eyebrow">PLAIN-ENGLISH GLOSSARY</p><h2>Words you may see in the research</h2><div className="explain-glossary">{TERMS.map(([term, definition]) => <Tooltip key={term} label={definition}><span tabIndex={0}><CircleHelp size={14} />{term}</span></Tooltip>)}</div></GlassCard>
+    <GlassCard><p className="eyebrow">PLAIN-ENGLISH GLOSSARY</p><h2>Words you may see in the research</h2><dl className="explain-glossary">{TERMS.map(([term, definition]) => <div className="explain-glossary__item" key={term}><dt>{term}</dt><dd>{definition}</dd></div>)}</dl></GlassCard>
     <div className="explain-disclosure" role="note"><ShieldAlert size={20} /><div><strong>Know the risk</strong><p>{run.disclosure || "Education, not investment advice. Paper trading only. No returns promised."} Historical probabilities and paper stress tests cannot guarantee outcomes.</p></div></div>
   </div>;
 }
