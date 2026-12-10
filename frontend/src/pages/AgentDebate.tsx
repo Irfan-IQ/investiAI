@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowRightLeft, ChartNoAxesCombined, CheckCircle2, Gavel, Scale, TrendingDown, TrendingUp, XCircle } from "lucide-react";
 import type { AgentReport, AgentRole, Evidence, ResearchRun } from "../types/contracts";
 import { Card, EmptyState, ModeBadge } from "../components/common";
 import { ClaimList, EvidenceDetail, QuarantineList } from "../components/evidence";
 import { GlassCard, Pill, Stamp, StatCount } from "../components/ui";
+import { EvidenceGraph } from "./EvidenceGraph";
 
 const ROLE_TITLES: Record<AgentRole, string> = { bull: "Bull analyst", bear: "Bear analyst", quant: "Quant analyst", judge: "Judge" };
 const ROLE_ICONS = { bull: TrendingUp, bear: TrendingDown, quant: ChartNoAxesCombined, judge: Scale };
@@ -24,6 +26,7 @@ function AnalystCard({ report, evidenceById, runId, index }: { report: AgentRepo
 
 export function AgentDebate({ run }: { run: ResearchRun | null }) {
   const reduce = useReducedMotion();
+  const [view, setView] = useState<"debate" | "graph">("debate");
   if (!run) return <EmptyState title="No research run loaded." hint="Run research from the dashboard first, then return to read the debate." />;
   const evidenceById = new Map(run.evidence.map(evidence => [evidence.id, evidence]));
   const claims = [...run.agent_reports.flatMap(report => report.claims), ...(run.thesis?.supporting_claims ?? [])];
@@ -32,6 +35,8 @@ export function AgentDebate({ run }: { run: ResearchRun | null }) {
   const byRole = new Map(run.agent_reports.map(report => [report.role, report]));
   const bull = byRole.get("bull"), bear = byRole.get("bear"), quant = byRole.get("quant");
   return <div className="stack debate-arena">
+    <div className="debate-view-tabs" role="tablist" aria-label="Debate sections"><button type="button" role="tab" aria-selected={view === "debate"} className={view === "debate" ? "active" : ""} onClick={() => setView("debate")}>Debate arena</button><button type="button" role="tab" aria-selected={view === "graph"} className={view === "graph" ? "active" : ""} onClick={() => setView("graph")}>Evidence graph</button></div>
+    {view === "graph" ? <EvidenceGraph run={run} /> : <>
     <GlassCard className="debate-intro"><p className="eyebrow">THE DEBATE ARENA</p><h2>Three independent views. One evidence-backed verdict.</h2><p>Every analyst sees verified records only. Quarantined inputs remain outside the debate.</p><div className="debate-counts"><span><StatCount value={claims.length} /> claims</span><span><CheckCircle2 size={15} /><StatCount value={supported} /> supported</span><span><XCircle size={15} /><StatCount value={rejected} /> rejected</span><span>{run.evidence.length} verified records · {run.quarantined_items.length} quarantined</span></div></GlassCard>
     <div className="debate-versus">{bull ? <AnalystCard report={bull} evidenceById={evidenceById} runId={run.id} index={0} /> : <Card title="Bull analyst">No Bull report was returned.</Card>}<motion.span className="debate-vs" initial={reduce ? false : { opacity: 0, scale: 2.4, rotate: -14 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 380, damping: 18 }}>VS</motion.span>{bear ? <AnalystCard report={bear} evidenceById={evidenceById} runId={run.id} index={1} /> : <Card title="Bear analyst">No Bear report was returned.</Card>}</div>
     {quant ? <div className="debate-quant"><AnalystCard report={quant} evidenceById={evidenceById} runId={run.id} index={2} /></div> : <Card title="Quant analyst">No Quant report was returned.</Card>}
@@ -42,6 +47,6 @@ export function AgentDebate({ run }: { run: ResearchRun | null }) {
       {run.thesis ? <><p className="debate-judge__summary">{run.thesis.summary}</p><h3>In plain language</h3><p>{run.thesis.beginner_explanation}</p><h3>Outlook</h3><p>{run.thesis.outlook}</p><h3>Key disagreements</h3>{run.thesis.key_disagreements.length ? <ul className="reasons">{run.thesis.key_disagreements.map(item => <li key={item}>{item}</li>)}</ul> : <p className="muted">No disagreements recorded.</p>}<h3>Uncertainty</h3><p className="muted">{run.thesis.uncertainty}</p><h3>Supporting claims</h3><ClaimList claims={run.thesis.supporting_claims} evidenceById={evidenceById} runId={run.id} /><p className="muted small">{run.thesis.mode === "fixture" ? "Deterministic fixture, not a hosted model response." : `Model: ${run.thesis.model_name ?? "unavailable"}`}</p></> : <p>No Judge thesis was returned.</p>}
     </motion.div>
     <Card title={`Rejected and quarantined inputs (${run.quarantined_items.length})`}><p className="muted small">These inputs were excluded from every analyst's context and did not inform the trusted forecast.</p><QuarantineList items={run.quarantined_items} /></Card>
-    <Card title={`Full evidence set (${run.evidence.length})`}>{run.evidence.length ? run.evidence.map(evidence => <EvidenceDetail key={evidence.id} evidence={evidence} />) : <p className="muted">No evidence passed verification in this run.</p>}</Card>
+    <Card title={`Full evidence set (${run.evidence.length})`}>{run.evidence.length ? run.evidence.map(evidence => <EvidenceDetail key={evidence.id} evidence={evidence} />) : <p className="muted">No evidence passed verification in this run.</p>}</Card></>}
   </div>;
 }

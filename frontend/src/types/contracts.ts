@@ -96,6 +96,7 @@ export interface Thesis {
   id: string;
   summary: string;
   beginner_explanation: string;
+  beginner_explanation_hi?: string | null;
   key_disagreements: string[];
   uncertainty: string;
   supporting_claims: Claim[];

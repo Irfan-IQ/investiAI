@@ -74,6 +74,13 @@ live observations or real citations. The fixture research POST simulates stage
 progress for roughly two seconds. Desktop and 375px mobile QA captures are in
 `frontend/screenshots/`.
 
+The frontend opens on a landing page, then provides Research Desk, Debate Arena
+(including an evidence graph), Market Shock Lab, Paper Portfolio, Explain, and
+Rejected Sources screens. `Cmd/Ctrl+K` opens screen navigation. For an explicit
+browser-only demo, use `?demo=1` or set `VITE_USE_MOCKS=true`; neither mode calls
+live providers. The Explain screen uses browser speech synthesis when available.
+Hindi remains disabled until the API supplies `beginner_explanation_hi`.
+
 ---
 
 ## Demo script

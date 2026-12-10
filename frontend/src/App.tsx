@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Activity, BookOpenText, FlaskConical, LayoutDashboard, Search, Settings2, ShieldAlert, Wallet } from "lucide-react";
 import type { CompanyInfo, HealthResponse, Portfolio, ResearchRun } from "./types/contracts";
 import { ApiError, api, isDemoMode } from "./services/api";
 import { ErrorBox, Spinner } from "./components/common";
 import { Drawer, GradientButton, Pill, SignalLine, Tooltip } from "./components/ui";
+import { CommandPalette } from "./components/CommandPalette";
+import type { Destination } from "./components/CommandPalette";
 import { QuarantineList } from "./components/evidence";
 import { ResearchDashboard } from "./pages/ResearchDashboard";
 import { AgentDebate } from "./pages/AgentDebate";
-import { PaperPortfolio } from "./pages/PaperPortfolio";
 import { ShockLab } from "./pages/ShockLab";
+import { Explain } from "./pages/Explain";
+import { RejectedSources } from "./pages/RejectedSources";
+
+const Landing = lazy(() => import("./pages/Landing").then(module => ({ default: module.Landing })));
+const PaperPortfolio = lazy(() => import("./pages/PaperPortfolio").then(module => ({ default: module.PaperPortfolio })));
 
 type Tab = "research" | "debate" | "shock" | "portfolio" | "explain" | "rejected";
 const NAV: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
@@ -42,7 +48,7 @@ function CompanyPicker({ companies, selected, onSelect, disabled }: { companies:
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("research");
+  const [tab, setTab] = useState<Tab | "landing">("landing");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [companies, setCompanies] = useState<CompanyInfo[]>([]);
   const [selected, setSelected] = useState("");
@@ -58,6 +64,7 @@ export default function App() {
   const [demo, setDemo] = useState(isDemoMode());
   const [rejectedOpen, setRejectedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const reduce = useReducedMotion();
 
   useEffect(() => {
@@ -93,9 +100,12 @@ export default function App() {
     catch (caught) { const message = caught instanceof ApiError ? caught.message : "The research run failed to start."; setRunError(message); setAnnouncement(`Research failed. ${message}`); }
     finally { setRunning(false); }
   }, [selected, geminiApiKey]);
-  const handleRunUpdated = useCallback((updated: ResearchRun) => { setRun(updated); setRuns(current => [updated, ...current.filter(item => item.id !== updated.id && item.ticker !== updated.ticker)]); }, []);
+  const handleRunUpdated = useCallback((updated: ResearchRun) => { setRun(updated); setRuns(current => [updated, ...current.filter(item => item.id !== updated.id && item.ticker !== updated.ticker)]); setAnnouncement(`Shock analysis complete for ${updated.company_name ?? updated.ticker}. ${updated.quarantined_items.length} items are quarantined.`); }, []);
+  useEffect(() => { const key = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen(value => !value); } }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, []);
+  const navigate = (destination: Destination) => setTab(destination);
   const rejectedCount = run?.quarantined_items.length ?? 0;
   const metrics = run?.execution_metrics;
+  if (tab === "landing") return <><Suspense fallback={<div className="landing-loading" role="status"><SignalLine />Loading the research desk…</div>}><Landing companies={companies} demo={demo} onStart={() => setTab("research")} onShock={() => setTab("shock")} /></Suspense>{bootError ? <div className="landing-boot-error"><ErrorBox message={bootError} onRetry={() => void boot()} /></div> : null}<CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={navigate} onRun={() => void startRun()} /></>;
   return <div className="aurora-app">
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <motion.div className="ambient-orb ambient-orb--one" aria-hidden="true" animate={reduce ? undefined : { x: [0, 45, 0], y: [0, -32, 0] }} transition={{ duration: 36, repeat: Infinity, ease: "easeInOut" }} />
@@ -113,11 +123,12 @@ export default function App() {
         {tab === "research" ? <ResearchDashboard companies={companies} selected={selected} onSelect={setSelected} onRun={() => void startRun()} running={running} run={run} /> : null}
         {tab === "debate" ? <AgentDebate run={run} /> : null}
         {tab === "shock" ? <ShockLab run={run} onRunUpdated={handleRunUpdated} geminiApiKey={geminiApiKey.trim()} portfolio={portfolio} onPortfolioUpdated={setPortfolio} /> : null}
-        {tab === "portfolio" ? <PaperPortfolio runs={runs} portfolio={portfolio} onPortfolioUpdated={setPortfolio} onOpenRun={source => { setRun(source); setTab("research"); }} /> : null}
-        {tab === "explain" ? <div className="stack"><div className="glass-card"><p className="eyebrow">PLAIN LANGUAGE</p><h2>What the research means</h2><p>{run?.thesis?.beginner_explanation ?? "Run research to see a beginner explanation with cited evidence."}</p><p className="muted small">{run?.disclosure ?? "Education, not investment advice. Paper trading only."}</p></div><ResearchDashboard companies={companies} selected={selected} onSelect={setSelected} onRun={() => void startRun()} running={running} run={run} /></div> : null}
-        {tab === "rejected" ? <div className="glass-card"><h2>Rejected sources</h2><p className="muted">These items were excluded from trusted forecasts and allocation.</p><QuarantineList items={run?.quarantined_items ?? []} /></div> : null}
+        {tab === "portfolio" ? <Suspense fallback={<div className="portfolio-loading" role="status"><SignalLine />Loading portfolio charts…</div>}><PaperPortfolio runs={runs} portfolio={portfolio} onPortfolioUpdated={setPortfolio} onOpenRun={source => { setRun(source); setTab("research"); }} /></Suspense> : null}
+        {tab === "explain" ? <Explain run={run} /> : null}
+        {tab === "rejected" ? <RejectedSources run={run} /> : null}
       </motion.div></main><footer className="workspace__footer">{run?.disclosure ?? "Education, not investment advice. Paper trading only. No returns promised."}</footer></div>
     <button type="button" className="rejected-float" onClick={() => setRejectedOpen(true)} aria-label={`Open rejected sources, ${rejectedCount} items`}><ShieldAlert size={17} /> Rejected Sources <motion.span key={rejectedCount} className="rejected-float__count" initial={reduce ? false : { scale: 1.35, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 450, damping: 20 }}>{rejectedCount}</motion.span></button>
     <Drawer open={rejectedOpen} onClose={() => setRejectedOpen(false)} title={`Rejected Sources (${rejectedCount})`}><p className="muted small">These inputs never entered the trusted analyst context.</p><QuarantineList items={run?.quarantined_items ?? []} /></Drawer>
+    <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={navigate} onRun={() => void startRun()} />
   </div>;
 }

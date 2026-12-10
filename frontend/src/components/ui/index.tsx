@@ -58,11 +58,11 @@ export function Stamp({ children, tone = "warn" }: { children: ReactNode; tone?:
   const reduce = useReducedMotion();
   return <motion.span className={clsx("ui-stamp", `ui-stamp--${tone}`)} initial={reduce ? false : { scale: 1.7, opacity: 0, rotate: -7 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 500, damping: 19 }}>{children}</motion.span>;
 }
-export function SignalLine({ className = "", animated = false }: { className?: string; animated?: boolean }) {
+export function SignalLine({ className = "", animated = false, loop = false }: { className?: string; animated?: boolean; loop?: boolean }) {
   const reduce = useReducedMotion();
   return <svg className={clsx("signal-line", className)} viewBox="0 0 480 52" fill="none" role="img" aria-label="Noise resolving into a clear signal">
     <defs><linearGradient id="signal-gradient"><stop stopColor="#7451e8" /><stop offset=".58" stopColor="#9f5ff1" /><stop offset="1" stopColor="#38bfd4" /></linearGradient></defs>
-    <motion.path d="M2 26 L14 17 L23 36 L32 9 L44 40 L55 21 L66 30 L77 7 L90 45 L101 20 L114 30 L128 16 L141 34 Q160 12 180 26 T220 26 Q242 9 264 26 T308 26 Q330 12 352 26 T396 26 Q419 15 441 26 T478 26" stroke="url(#signal-gradient)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" initial={animated && !reduce ? { pathLength: 0, opacity: 0 } : false} animate={{ pathLength: 1, opacity: 1 }} transition={{ duration: animated ? 2.2 : 0 }} />
+    <motion.path d="M2 26 L14 17 L23 36 L32 9 L44 40 L55 21 L66 30 L77 7 L90 45 L101 20 L114 30 L128 16 L141 34 Q160 12 180 26 T220 26 Q242 9 264 26 T308 26 Q330 12 352 26 T396 26 Q419 15 441 26 T478 26" stroke="url(#signal-gradient)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" initial={animated && !reduce ? { pathLength: 0, opacity: 0 } : false} animate={loop && !reduce ? { pathLength: [0, 1, 1], opacity: [0, 1, .8] } : { pathLength: 1, opacity: 1 }} transition={{ duration: loop ? 2.5 : animated ? .75 : 0, repeat: loop && !reduce ? Infinity : 0, repeatDelay: loop ? .5 : 0 }} />
   </svg>;
 }
 
