@@ -7,6 +7,7 @@ import { ErrorBox, Spinner } from "./components/common";
 import { Drawer, GradientButton, Pill, SignalLine, Tooltip } from "./components/ui";
 import { CommandPalette } from "./components/CommandPalette";
 import { IntroSplash } from "./components/IntroSplash";
+import { ToastStack, useToasts } from "./components/Toasts";
 import type { IntroMode } from "./components/IntroSplash";
 import type { Destination } from "./components/CommandPalette";
 import { QuarantineList } from "./components/evidence";
@@ -100,7 +101,7 @@ export default function App() {
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  const { toasts, pushToast, dismissToast } = useToasts();
   const [demo, setDemo] = useState(isDemoMode());
   const [rejectedOpen, setRejectedOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -150,12 +151,34 @@ export default function App() {
   }, [running, selected]);
   const startRun = useCallback(async () => {
     if (!selected) return;
-    setRunning(true); setRunError(null); setAnnouncement(`Research started for ${selected}.`); setTab("research");
-    try { const created = await api.createRun(selected, geminiApiKey.trim()); setRun(created); setRuns(current => [created, ...current.filter(item => item.id !== created.id && item.ticker !== created.ticker)]); setAnnouncement(`Research complete for ${created.company_name ?? created.ticker}. ${created.evidence.length} verified sources, ${created.quarantined_items.length} quarantined.`); }
-    catch (caught) { const message = caught instanceof ApiError ? caught.message : "The research run failed to start."; setRunError(message); setAnnouncement(`Research failed. ${message}`); }
-    finally { setRunning(false); }
-  }, [selected, geminiApiKey]);
-  const handleRunUpdated = useCallback((updated: ResearchRun) => { setRun(updated); setRuns(current => [updated, ...current.filter(item => item.id !== updated.id && item.ticker !== updated.ticker)]); setAnnouncement(`Shock analysis complete for ${updated.company_name ?? updated.ticker}. ${updated.quarantined_items.length} items are quarantined.`); }, []);
+    setRunning(true); setRunError(null); setTab("research");
+    pushToast({ tone: "info", title: "Research started", message: `Fetching evidence and running the debate for ${selected}.`, durationMs: 3200 });
+    try {
+      const created = await api.createRun(selected, geminiApiKey.trim());
+      setRun(created);
+      setRuns(current => [created, ...current.filter(item => item.id !== created.id && item.ticker !== created.ticker)]);
+      pushToast({
+        tone: "success",
+        title: "Research complete",
+        message: `${created.company_name ?? created.ticker}: ${created.evidence.length} verified sources, ${created.quarantined_items.length} quarantined.`,
+      });
+    } catch (caught) {
+      const message = caught instanceof ApiError ? caught.message : "The research run failed to start.";
+      setRunError(message);
+      pushToast({ tone: "error", title: "Research failed", message, durationMs: 7000 });
+    } finally {
+      setRunning(false);
+    }
+  }, [selected, geminiApiKey, pushToast]);
+  const handleRunUpdated = useCallback((updated: ResearchRun) => {
+    setRun(updated);
+    setRuns(current => [updated, ...current.filter(item => item.id !== updated.id && item.ticker !== updated.ticker)]);
+    pushToast({
+      tone: "info",
+      title: "Shock analysis complete",
+      message: `${updated.company_name ?? updated.ticker}: ${updated.quarantined_items.length} items quarantined.`,
+    });
+  }, [pushToast]);
   useEffect(() => { const key = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen(value => !value); } }; window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key); }, []);
   const navigate = (destination: Destination) => setTab(destination);
   const rejectedCount = run?.quarantined_items.length ?? 0;
@@ -173,7 +196,7 @@ export default function App() {
       <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
       {settingsOpen ? <div className="settings-popover"><label htmlFor="gemini-api-key">Gemini API key (optional)</label><input id="gemini-api-key" type="password" autoComplete="off" value={geminiApiKey} onChange={event => setGeminiApiKey(event.target.value)} placeholder="Paste a Gemini API key" /><p>Held in this tab only. Sent for new research and shock reruns; cleared on reload.</p></div> : null}</header>
       <div className="status-strip"><Pill tone={demo ? "warn" : run?.mode === "live" ? "verified" : "warn"} dot>{demo ? "Demo data · fictional fixtures" : run?.mode === "live" ? "LIVE MODEL" : "FIXTURE · NOT MODEL OUTPUT"}</Pill><Pill>Delayed data, not real-time</Pill><Pill>{health?.storage.backend ?? "Storage unavailable"}</Pill>{metrics ? <Tooltip label={metrics.note}><Pill tone="accent">{metrics.elapsed_ms} ms · {metrics.llm_requests} calls · ~{metrics.estimated_tokens} tokens{metrics.debate_cache_hit ? " · cache hit" : ""}</Pill></Tooltip> : null}</div>
-      <p className="sr-only" role="status" aria-live="polite">{announcement}</p>{booting ? <Spinner label="Connecting to the research API…" /> : null}{bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}{runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
+      {booting ? <Spinner label="Connecting to the research API…" /> : null}{bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}{runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
       <main id="main-content" aria-busy={running} className="workspace__main"><motion.div key={tab} initial={reduce ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduce ? 0 : 0.24 }}>
         {tab === "research" ? <ResearchDashboard companies={companies} selected={selected} onSelect={setSelected} onRun={() => void startRun()} running={running} run={run} /> : null}
         {tab === "debate" ? <AgentDebate run={run} /> : null}
@@ -185,5 +208,6 @@ export default function App() {
     <button type="button" className={rejectedCount ? "rejected-float rejected-float--active" : "rejected-float"} onClick={() => setRejectedOpen(true)} aria-label={`Open rejected sources, ${rejectedCount} items`}><ShieldAlert size={17} /> Rejected Sources <motion.span key={rejectedCount} className="rejected-float__count" initial={reduce ? false : { scale: 1.35, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 450, damping: 20 }}>{rejectedCount}</motion.span></button>
     <Drawer open={rejectedOpen} onClose={() => setRejectedOpen(false)} title={`Rejected Sources (${rejectedCount})`}><p className="muted small">These inputs never entered the trusted analyst context.</p><QuarantineList items={run?.quarantined_items ?? []} /></Drawer>
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={navigate} onRun={() => void startRun()} />
+    <ToastStack toasts={toasts} onDismiss={dismissToast} />
   </div>;
 }
