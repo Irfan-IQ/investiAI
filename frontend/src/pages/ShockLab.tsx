@@ -20,7 +20,7 @@ interface Props { run: ResearchRun | null; onRunUpdated: (run: ResearchRun) => v
 function SignalGauge({ probability, label }: { probability: number | null; label: string }) {
   const reduce = useReducedMotion();
   return <motion.div className="shock-gauge-wrap" initial={reduce ? false : { opacity: 0, scale: .84 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: .45 }}>
-    <div className="shock-gauge" style={{ background: probability === null ? undefined : `conic-gradient(#7451e8 ${Math.max(0, Math.min(1, probability)) * 360}deg, #e8e2f2 0deg)` }}><div><strong>{formatPercent(probability, 1)}</strong><span>{label}</span></div></div>
+    <div className="shock-gauge" style={{ background: probability === null ? undefined : `conic-gradient(#7451e8 ${Math.max(0, Math.min(1, probability)) * 360}deg, var(--gauge-track, #e8e2f2) 0deg)` }}><div><strong>{formatPercent(probability, 1)}</strong><span>{label}</span></div></div>
   </motion.div>;
 }
 function highlightScan(text: string) {

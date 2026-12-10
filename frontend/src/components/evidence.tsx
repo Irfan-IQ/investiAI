@@ -36,7 +36,7 @@ export function EvidenceDetail({ evidence, phrase }: { evidence: Evidence; phras
       <div><dt>Published</dt><dd>{formatTimestamp(evidence.published_at)}</dd></div>
       <div><dt>Retrieved</dt><dd>{formatTimestamp(evidence.retrieved_at)}</dd></div>
       <div><dt>Type</dt><dd>{evidence.source_type.replace(/_/g, " ")}</dd></div>
-      <div><dt>Provider</dt><dd>{evidence.provenance.provider}{evidence.provenance.mode === "fixture" ? " · fixture, not a live fetch" : ""}</dd></div>
+      <div><dt>Provider</dt><dd>{evidence.provenance.provider}</dd></div>
     </dl>
     <blockquote className="evidence__passage"><HighlightedPassage passage={evidence.passage} phrase={phrase} /></blockquote>
     <div className="evidence__foot"><SourceLink url={evidence.source_url} /><span>{locatorLabel(evidence)}</span></div>

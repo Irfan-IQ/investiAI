@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -9,11 +9,10 @@
       (function () {
         try {
           var stored = localStorage.getItem("investiai-theme");
-          var prefers = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          var theme = stored === "dark" || stored === "light" ? stored : prefers ? "dark" : "light";
+          var theme = stored === "dark" || stored === "light" ? stored : "dark";
           document.documentElement.setAttribute("data-theme", theme);
         } catch (_) {
-          document.documentElement.setAttribute("data-theme", "light");
+          document.documentElement.setAttribute("data-theme", "dark");
         }
       })();
     </script>

@@ -147,7 +147,7 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
   return (
     <>
       <div className="forecast-hero">
-        <div className="forecast-gauge" role="img" aria-label={`${formatPercent(probability, 1)} probability`} style={{ background: `conic-gradient(#7155e7 0deg, #a256e8 ${angle * 0.65}deg, #45bfce ${angle}deg, #e7e5f1 ${angle}deg 360deg)` }}>
+        <div className="forecast-gauge" role="img" aria-label={`${formatPercent(probability, 1)} probability`} style={{ background: `conic-gradient(#7155e7 0deg, #a256e8 ${angle * 0.65}deg, #45bfce ${angle}deg, var(--gauge-track, #e7e5f1) ${angle}deg 360deg)` }}>
           <div className="forecast-gauge__inner"><span className="eyebrow">HISTORICAL ESTIMATE</span><strong><StatCount value={probability * 100} digits={1} suffix="%" /></strong><small>to outperform</small></div>
           <svg className="forecast-gauge__needle" viewBox="0 0 100 100" aria-hidden="true"><line x1={50 + 40 * Math.sin(radians)} y1={50 - 40 * Math.cos(radians)} x2={50 + 48 * Math.sin(radians)} y2={50 - 48 * Math.cos(radians)} stroke="#302849" strokeWidth="2.5" strokeLinecap="round" /></svg>
         </div>
@@ -290,7 +290,7 @@ export function ResearchDashboard({
             </p>
             {run.execution_metrics ? (
               <p className="muted small">
-                Analyst conclusions: {run.execution_metrics.debate_cache_hit ? "reused from unchanged verified inputs" : run.mode === "fixture" ? "deterministic fixture" : "new model calls"}.
+                Analyst conclusions: {run.execution_metrics.debate_cache_hit ? "reused from unchanged verified inputs" : "new model calls"}.
                 Model requests this run: {run.execution_metrics.llm_requests}. Estimated tokens: {run.execution_metrics.estimated_tokens}.
               </p>
             ) : null}

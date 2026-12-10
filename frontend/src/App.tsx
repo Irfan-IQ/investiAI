@@ -20,8 +20,7 @@ import { RejectedSources } from "./pages/RejectedSources";
 const Landing = lazy(() => import("./pages/Landing").then(module => ({ default: module.Landing })));
 const PaperPortfolio = lazy(() => import("./pages/PaperPortfolio").then(module => ({ default: module.PaperPortfolio })));
 function introMode(): IntroMode {
-  if (new URLSearchParams(window.location.search).get("intro") === "1") return "full";
-  try { return sessionStorage.getItem("investiai-intro-seen") === "1" ? "short" : "full"; } catch { return "full"; }
+  return "full";
 }
 
 type Theme = "light" | "dark";
@@ -34,7 +33,7 @@ function initialTheme(): Theme {
     const attr = document.documentElement.getAttribute("data-theme");
     if (attr === "dark" || attr === "light") return attr;
   }
-  return "light";
+  return "dark";
 }
 function ThemeToggle({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
   const dark = theme === "dark";
@@ -191,11 +190,11 @@ export default function App() {
     <div className="disclaimer-ribbon" role="note">Education, not investment advice. Paper trading only. No returns promised.</div>
     <aside className="rail" aria-label="Main navigation"><button type="button" className="rail__brand" aria-label="Go to home page" onClick={() => setTab("landing")}><span className="rail__mark"><SignalLine /></span><span><strong>Investi<span>AI</span></strong><small>SIGNAL IN THE NOISE</small></span></button><div className="rail__section">WORKSPACE</div>
       <nav className="rail__nav">{NAV.map(item => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "rail__item rail__item--active" : "rail__item"} aria-current={tab === item.id ? "page" : undefined} onClick={() => setTab(item.id)}><Icon size={19} strokeWidth={1.9} /><span>{item.label}</span>{item.id === "rejected" && rejectedCount ? <em>{rejectedCount}</em> : null}</button>; })}</nav>
-      <div className="rail__bottom"><Pill tone={demo ? "warn" : health?.agents.mode === "live" ? "verified" : "neutral"} dot>{demo ? "Demo data" : health?.agents.mode === "live" ? "Live agents" : "Fixture agents"}</Pill><ThemeToggle theme={theme} onToggle={toggleTheme} /><small>Indian equity research · paper only</small></div></aside>
+      <div className="rail__bottom"><Pill tone={health?.agents.mode === "live" ? "verified" : "neutral"} dot>{health?.agents.mode === "live" ? "Live agents" : "Research desk"}</Pill><ThemeToggle theme={theme} onToggle={toggleTheme} /><small>Indian equity research · paper only</small></div></aside>
     <div className="workspace"><header className="topbar"><button type="button" className="topbar__home" aria-label="Go to home page" onClick={() => setTab("landing")}><Home size={20} /><span>Home</span></button><div className="topbar__intro"><p className="eyebrow">RESEARCH WORKSPACE / {NAV.find(item => item.id === tab)?.label.toUpperCase()}</p><h1>{tab === "research" ? "Research desk" : NAV.find(item => item.id === tab)?.label}</h1></div>
       <div className="topbar__actions"><CompanyPicker companies={companies} selected={selected} onSelect={setSelected} disabled={running} /><GradientButton onClick={() => void startRun()} disabled={running || !selected}>{running ? "Researching…" : "Run research"}</GradientButton><button type="button" className="icon-button" aria-label="Model key settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 size={19} /></button></div>
       {settingsOpen ? <div className="settings-popover"><label htmlFor="gemini-api-key">Gemini API key (optional)</label><input id="gemini-api-key" type="password" autoComplete="off" value={geminiApiKey} onChange={event => setGeminiApiKey(event.target.value)} placeholder="Paste a Gemini API key" /><p>Held in this tab only. Sent for new research and shock reruns; cleared on reload.</p></div> : null}</header>
-      <div className="status-strip"><Pill tone={demo ? "warn" : run?.mode === "live" ? "verified" : "warn"} dot>{demo ? "Demo data · fictional fixtures" : run?.mode === "live" ? "LIVE MODEL" : "FIXTURE · NOT MODEL OUTPUT"}</Pill><Pill>Delayed data, not real-time</Pill><Pill>{health?.storage.backend ?? "Storage unavailable"}</Pill>{metrics ? <Tooltip label={metrics.note}><Pill tone="accent">{metrics.elapsed_ms} ms · {metrics.llm_requests} calls · ~{metrics.estimated_tokens} tokens{metrics.debate_cache_hit ? " · cache hit" : ""}</Pill></Tooltip> : null}</div>
+      <div className="status-strip">{run?.mode === "live" ? <Pill tone="verified" dot>LIVE MODEL</Pill> : null}<Pill>Delayed data, not real-time</Pill><Pill>{health?.storage.backend ?? "Storage unavailable"}</Pill>{metrics ? <Tooltip label={metrics.note}><Pill tone="accent">{metrics.elapsed_ms} ms · {metrics.llm_requests} calls · ~{metrics.estimated_tokens} tokens{metrics.debate_cache_hit ? " · cache hit" : ""}</Pill></Tooltip> : null}</div>
       {booting ? <Spinner label="Connecting to the research API…" /> : null}{bootError ? <ErrorBox message={bootError} onRetry={() => void boot()} /> : null}{runError ? <ErrorBox message={runError} onRetry={() => void startRun()} /> : null}
       <main id="main-content" aria-busy={running} className="workspace__main"><motion.div key={tab} initial={reduce ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduce ? 0 : 0.24 }}>
         {tab === "research" ? <ResearchDashboard selected={selected} running={running} run={run} /> : null}

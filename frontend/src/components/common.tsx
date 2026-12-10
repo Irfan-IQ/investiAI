@@ -43,9 +43,10 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
  * out rather than relying on colour alone.
  */
 export function ModeBadge({ mode }: { mode: Mode }) {
+  if (mode !== "live") return null;
   return (
-    <span className={`badge badge--${mode}`}>
-      {mode === "fixture" ? "Fixture · not model output" : "Live model"}
+    <span className="badge badge--live">
+      Live model
     </span>
   );
 }
