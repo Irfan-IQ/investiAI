@@ -11,6 +11,9 @@ from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
 from app.schemas.evidence import Evidence, QuarantinedItem
 from app.schemas.forecast import Forecast, ScenarioAdjustment
 from app.schemas.portfolio import PortfolioReassessment
+from app.schemas.intelligence import (
+    AuditEvent, ConfidenceDiagnostics, DependencyGraph, ExecutionMetrics, ShockCounterfactual,
+)
 
 
 class MarketObservation(BaseModel):
@@ -109,6 +112,12 @@ class ResearchRun(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     stages: list[StageStatus] = Field(default_factory=list)
     previous_run_id: str | None = None
+    filing_urls: list[str] = Field(default_factory=list)
+    debate_fingerprint: str | None = None
+    dependency_graph: DependencyGraph | None = None
+    confidence: ConfidenceDiagnostics | None = None
+    execution_metrics: ExecutionMetrics = Field(default_factory=ExecutionMetrics)
+    audit_events: list[AuditEvent] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     disclosure: str = (
@@ -167,3 +176,4 @@ class ShockResponse(BaseModel):
     # rather than every item carried forward from earlier reruns.
     item: FeedItem
     portfolio_reassessment: PortfolioReassessment | None = None
+    counterfactual: ShockCounterfactual | None = None

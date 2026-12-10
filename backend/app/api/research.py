@@ -15,6 +15,8 @@ from app.services.agents.llm import GeminiClient
 from app.services.portfolio.engine import PortfolioService
 from app.services.portfolio.allocation import Candidate
 from app.schemas.portfolio import PortfolioReassessment
+from app.schemas.intelligence import AuditEvent, DependencyGraph, EvidenceImpact
+from app.services.research.intelligence import build_dependency_graph, build_shock_counterfactual, trace_impact
 
 router = APIRouter()
 
@@ -49,6 +51,45 @@ def get_run(run_id: str, repository: ResearchRepository = Depends(get_repository
             detail={"code": "run_not_found", "message": f"No research run '{run_id}'."},
         )
     return run
+
+
+@router.get("/research/runs/{run_id}/graph", response_model=DependencyGraph)
+def get_dependency_graph(run_id: str, repository: ResearchRepository = Depends(get_repository)) -> DependencyGraph:
+    run = get_run(run_id, repository)
+    return run.dependency_graph or build_dependency_graph(run)
+
+
+@router.get("/research/runs/{run_id}/impact/{evidence_id}", response_model=EvidenceImpact)
+def get_evidence_impact(
+    run_id: str, evidence_id: str, portfolio_id: str | None = None,
+    repository: ResearchRepository = Depends(get_repository),
+) -> EvidenceImpact:
+    run = get_run(run_id, repository)
+    if evidence_id not in {e.id for e in run.evidence}:
+        raise HTTPException(404, detail={"code": "evidence_not_found", "message": "Evidence not found in this run."})
+    portfolio = repository.get_portfolio(portfolio_id) if portfolio_id else None
+    if portfolio_id and portfolio is None:
+        raise HTTPException(404, detail={"code": "portfolio_not_found", "message": "Portfolio not found."})
+    return trace_impact(run, evidence_id, portfolio)
+
+
+@router.get("/research/runs/{run_id}/audit", response_model=list[AuditEvent])
+def get_research_audit(run_id: str, repository: ResearchRepository = Depends(get_repository)) -> list[AuditEvent]:
+    run = get_run(run_id, repository)
+    events: list[AuditEvent] = []
+    seen: set[str] = set()
+    for _ in range(25):
+        if run.id in seen:
+            break
+        seen.add(run.id)
+        events.extend(run.audit_events)
+        if not run.previous_run_id:
+            break
+        prior = repository.get_run(run.previous_run_id)
+        if prior is None:
+            break
+        run = prior
+    return sorted(events, key=lambda event: event.at)
 
 
 @router.post("/research/runs/{run_id}/shock", response_model=ShockResponse)
@@ -131,5 +172,12 @@ async def inject_shock(run_id: str, payload: ShockRequest,
                     "Before and after portfolios include exposure, delayed-close drawdown measures and identical stress assumptions.",
                 ],
             )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id, stage="portfolio", decision="reassessed",
+                detail=f"Paper portfolio {prior_portfolio.id} reassessed as {updated.id}; constraints and stress recomputed.",
+                evidence_ids=[e.id for e in run.evidence if e.origin_id == origin and e.is_trusted],
+            ))
+            await to_thread(repository.save_run, run)
+    counterfactual = build_shock_counterfactual(previous, run, item, reassessment)
     return ShockResponse(run=run, diff=diff, previous_run=previous, item=item,
-                         portfolio_reassessment=reassessment)
+                         portfolio_reassessment=reassessment, counterfactual=counterfactual)

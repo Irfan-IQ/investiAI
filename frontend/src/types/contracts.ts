@@ -132,6 +132,7 @@ export interface Forecast {
   benchmark: string;
   horizon_trading_days: number;
   probability: number | null;
+  direction: "outperform" | "underperform" | "undetermined" | "unavailable";
   method: string;
   calibration_status: CalibrationStatus;
   as_of: string;
@@ -213,6 +214,12 @@ export interface ResearchRun {
   warnings: string[];
   stages: StageStatus[];
   previous_run_id: string | null;
+  filing_urls: string[];
+  debate_fingerprint: string | null;
+  dependency_graph: DependencyGraph | null;
+  confidence: ConfidenceDiagnostics | null;
+  execution_metrics: ExecutionMetrics;
+  audit_events: AuditEvent[];
   created_at: string;
   updated_at: string;
   disclosure: string;
@@ -239,6 +246,90 @@ export interface ShockResponse {
   previous_run: ResearchRun;
   item: FeedItem;
   portfolio_reassessment: PortfolioReassessment | null;
+  counterfactual: ShockCounterfactual | null;
+}
+
+export interface SourcePassage {
+  evidence_id: string;
+  source_url: string | null;
+  document_title: string;
+  passage: string;
+  locator: Locator;
+  content_hash: string;
+  verification_status: VerificationStatus;
+}
+
+export interface ClaimDependency {
+  claim_id: string;
+  claim_text: string;
+  originating_agent: AgentRole;
+  sources: SourcePassage[];
+  downstream_ids: string[];
+}
+
+export interface DependencyGraph {
+  claims: ClaimDependency[];
+  forecast_evidence_ids: string[];
+  scenario_evidence_ids: string[];
+  note: string;
+}
+
+export interface ConfidenceDiagnostics {
+  assessment: string;
+  abstain: boolean;
+  verified_documents: number;
+  quarantined_items: number;
+  independent_publishers: number;
+  stale_or_undated_documents: number;
+  opposing_outlooks: boolean;
+  calibration_status: string | null;
+  conflicting_evidence_ids: string[];
+  reasons: string[];
+  note: string;
+}
+
+export interface ExecutionMetrics {
+  elapsed_ms: number;
+  debate_cache_hit: boolean;
+  llm_requests: number;
+  estimated_tokens: number;
+  note: string;
+}
+
+export interface AuditEvent {
+  run_id: string | null;
+  at: string;
+  stage: string;
+  decision: string;
+  detail: string;
+  evidence_ids: string[];
+}
+
+export interface EvidenceImpact {
+  run_id: string;
+  evidence_id: string;
+  claim_ids: string[];
+  thesis_may_depend: boolean;
+  forecast_depends: boolean;
+  scenario_depends: boolean;
+  portfolio_ids: string[];
+  note: string;
+}
+
+export interface ShockPath {
+  label: string;
+  research_run_id: string;
+  statistical_probability: number | null;
+  hypothetical_scenario_probability: number | null;
+  portfolio_id: string | null;
+}
+
+export interface ShockCounterfactual {
+  accepted_path: ShockPath | null;
+  rejected_path: ShockPath | null;
+  affected_evidence_ids: string[];
+  affected_position_tickers: string[];
+  limitations: string[];
 }
 
 export interface PortfolioConstraints {

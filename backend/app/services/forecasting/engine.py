@@ -67,6 +67,7 @@ class ForecastService:
                 benchmark=self._settings.benchmark_name,
                 horizon_trading_days=horizon,
                 probability=None,
+                direction="unavailable",
                 method="unavailable",
                 calibration_status=CalibrationStatus.UNAVAILABLE,
                 evidence_ids=evidence_ids,
@@ -185,11 +186,13 @@ class ForecastService:
                 "discriminate between market states, so it is reported as unvalidated."
             )
 
+        reported_probability = round(float(probability), 4)
         return Forecast(
             event=event,
             benchmark=self._settings.benchmark_name,
             horizon_trading_days=horizon,
-            probability=round(float(probability), 4),
+            probability=reported_probability,
+            direction=("outperform" if reported_probability > 0.5 else "underperform" if reported_probability < 0.5 else "undetermined"),
             method=method,
             calibration_status=calibration,
             evidence_ids=evidence_ids,

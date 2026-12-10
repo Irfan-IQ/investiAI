@@ -1,5 +1,8 @@
 import type {
   CompanyInfo,
+  DependencyGraph,
+  EvidenceImpact,
+  AuditEvent,
   HealthResponse,
   Portfolio,
   PortfolioConstraints,
@@ -73,6 +76,15 @@ export const api = {
   listRuns: () => request<ResearchRun[]>("/api/research/runs"),
 
   getRun: (runId: string) => request<ResearchRun>(`/api/research/runs/${runId}`),
+
+  getResearchGraph: (runId: string) =>
+    request<DependencyGraph>(`/api/research/runs/${runId}/graph`),
+
+  getResearchAudit: (runId: string) =>
+    request<AuditEvent[]>(`/api/research/runs/${runId}/audit`),
+
+  getEvidenceImpact: (runId: string, evidenceId: string, portfolioId?: string) =>
+    request<EvidenceImpact>(`/api/research/runs/${runId}/impact/${evidenceId}${portfolioId ? `?portfolio_id=${encodeURIComponent(portfolioId)}` : ""}`),
 
   injectShock: (runId: string, text: string, sourceUrl?: string, eventType?: string, geminiApiKey?: string, portfolioId?: string) =>
     request<ShockResponse>(`/api/research/runs/${runId}/shock`, {

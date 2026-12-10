@@ -8,6 +8,7 @@ stage degrades the run to `partial` with a recorded warning; it never fabricates
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 
 import pandas as pd
@@ -17,6 +18,7 @@ from app.repositories.base import ResearchRepository
 from app.schemas.common import Mode, RunStatus, SourceType, new_id, utc_now
 from app.schemas.common import VerificationStatus
 from app.schemas.evidence import QuarantinedItem
+from app.schemas.intelligence import AuditEvent
 from app.schemas.research import (
     CompanyInfo,
     FeedItem,
@@ -29,6 +31,7 @@ from app.services.research.interfaces import Debate, Filings, Forecasting, Marke
 from app.services.evidence.injection import detect_hype, detect_injection, sanitise_for_prompt
 from app.services.evidence.sentiment import analyze_evidence_sentiment
 from app.services.forecasting.scenario import build_scenario
+from app.services.research.intelligence import assess_confidence, build_dependency_graph, debate_fingerprint, remap_cached_debate
 from app.services.ingestion.base import RawDocument
 from app.services.ingestion.filings import FilingProviderError
 from app.services.ingestion.http_fetch import UnsafeUrlError, assert_safe_url
@@ -119,6 +122,7 @@ class ResearchPipeline:
         previous_run_id: str | None = None,
         filing_urls: list[str] | None = None,
     ) -> ResearchRun:
+        started = time.monotonic()
         company = self._settings.company(ticker)
         if company is None:
             raise UnknownCompanyError(
@@ -134,6 +138,7 @@ class ResearchPipeline:
             mode=self._debate.mode,
             injected_items=list(injected_items or []),
             previous_run_id=previous_run_id,
+            filing_urls=list(filing_urls or []),
         )
 
         await self._checkpoint(run)
@@ -150,6 +155,23 @@ class ResearchPipeline:
             run.stages.append(_stage("research", "failed", "Research stage interrupted."))
             run.warnings.append("Research stopped before all stages completed.")
         self._quarantine_pending(run)
+        run.dependency_graph = build_dependency_graph(run)
+        run.confidence = assess_confidence(run)
+        if run.confidence.abstain and run.thesis:
+            run.thesis.outlook = "Abstain: evidence is insufficient for a supported directional thesis."
+        run.execution_metrics.elapsed_ms = round((time.monotonic() - started) * 1000)
+        for quarantined in run.quarantined_items:
+            run.audit_events.append(AuditEvent(
+                run_id=run.id, stage="verification", decision="quarantined",
+                detail=f"{quarantined.id}: {quarantined.verification_status.value}; "
+                + "; ".join(quarantined.reasons[:3]),
+            ))
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="research", decision=run.status.value,
+            detail="Research snapshot persisted with verified evidence and explicit limitations.",
+            evidence_ids=[e.id for e in run.evidence if e.is_trusted],
+        ))
         await self._checkpoint(run)
         return run
 
@@ -264,29 +286,67 @@ class ResearchPipeline:
             )
         )
 
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="verification", decision="completed",
+            detail=f"{len(run.evidence)} evidence accepted; {len(run.quarantined_items)} items quarantined.",
+            evidence_ids=[e.id for e in run.evidence if e.is_trusted],
+        ))
+
         await self._checkpoint(run)
         # Accepted submissions refer back to provider evidence already in the debate.
         trusted = [e for e in run.evidence if e.is_trusted and e.source_type != SourceType.FEED_ITEM]
         run.sentiment = analyze_evidence_sentiment(run.evidence)
         debate_started = utc_now()
-        outcome = await self._debate.run(
-            company_name=company.name,
-            ticker=company.ticker,
-            observation=observation,
-            evidence=trusted,
-            quarantined_count=len(run.quarantined_items),
+        run.debate_fingerprint = debate_fingerprint(run)
+        previous = await asyncio.to_thread(self._repository.get_run, run.previous_run_id) if run.previous_run_id else None
+        newest_origin = f"feeditem::{run.injected_items[-1].id}" if run.injected_items else None
+        newest_accepted = any(e.origin_id == newest_origin and e.is_trusted for e in run.evidence)
+        can_reuse = bool(
+            previous and newest_origin and not newest_accepted
+            and previous.debate_fingerprint == run.debate_fingerprint
+            and previous.mode == self._debate.mode
+            and (self._debate.mode == Mode.FIXTURE or all(
+                report.model_name == getattr(self._debate, "model_name", None)
+                for report in previous.agent_reports
+            ))
+            and previous.agent_reports and previous.thesis
         )
-        run.agent_reports = outcome.reports
-        run.rebuttals = outcome.rebuttals
-        run.thesis = outcome.thesis
-        run.warnings.extend(outcome.warnings)
-        run.mode = outcome.mode
+        cached = remap_cached_debate(previous, run) if can_reuse and previous else None
+        reuse = cached is not None
+        if reuse:
+            run.agent_reports, run.rebuttals, run.thesis = cached
+            run.mode = previous.mode
+            run.execution_metrics.debate_cache_hit = True
+            run.warnings.append("Verified debate inputs were unchanged; prior validated analyst and Judge conclusions were reused. New quarantine decisions remain visible separately.")
+        else:
+            outcome = await self._debate.run(
+                company_name=company.name,
+                ticker=company.ticker,
+                observation=observation,
+                evidence=trusted,
+                quarantined_count=len(run.quarantined_items),
+            )
+            run.agent_reports = outcome.reports
+            run.rebuttals = outcome.rebuttals
+            run.thesis = outcome.thesis
+            run.warnings.extend(outcome.warnings)
+            run.mode = outcome.mode
+            run.execution_metrics.llm_requests = getattr(outcome, "llm_requests", 0)
+            run.execution_metrics.estimated_tokens = getattr(outcome, "estimated_tokens", 0)
+        run.audit_events.append(AuditEvent(
+            run_id=run.id,
+            stage="debate", decision="reused" if reuse else "recomputed",
+            detail="Prior validated debate reused after unchanged trusted inputs." if reuse else "Analyst debate and Judge completed on trusted evidence.",
+            evidence_ids=[e.id for e in trusted],
+        ))
         run.stages.append(
             _stage(
                 "debate",
                 "complete",
-                f"{len(outcome.reports)} analyst reports, "
-                f"{len(outcome.rebuttals)} rebuttals, mode={outcome.mode.value}",
+                f"{len(run.agent_reports)} analyst reports, "
+                f"{len(run.rebuttals)} rebuttals, mode={run.mode.value}, "
+                f"cache_hit={run.execution_metrics.debate_cache_hit}",
                 started_at=debate_started,
             )
         )
@@ -308,6 +368,12 @@ class ResearchPipeline:
                     started_at=forecast_started,
                 )
             )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="forecast", decision="computed",
+                detail=f"{run.forecast.method}; probability={run.forecast.probability}.",
+                evidence_ids=run.forecast.evidence_ids,
+            ))
         except Exception as exc:
             run.warnings.append(f"Forecast engine failed: {exc}")
             run.stages.append(_stage("forecast", "failed", str(exc), started_at=forecast_started))
@@ -324,11 +390,22 @@ class ResearchPipeline:
                     "The verified injected event matched no documented scenario rule, so "
                     "the probability was deliberately left unchanged."
                 )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="shock", decision="verified",
+                detail="Verified submission assessed separately from the statistical forecast.",
+                evidence_ids=[e.id for e in verified_injected],
+            ))
         elif run.forecast and run.injected_items and not verified_injected:
             run.warnings.append(
                 "Every injected item was quarantined, so the trusted forecast is unchanged "
                 "by them, by design."
             )
+            run.audit_events.append(AuditEvent(
+                run_id=run.id,
+                stage="shock", decision="quarantined",
+                detail="No submitted item entered trusted forecast or scenario inputs.",
+            ))
 
         run.status = (
             RunStatus.PARTIAL
@@ -345,6 +422,7 @@ class ResearchPipeline:
             previous_run.ticker,
             injected_items=carried,
             previous_run_id=previous_run.id,
+            filing_urls=previous_run.filing_urls,
         )
         return new_run, build_run_diff(previous_run, new_run, item)
 

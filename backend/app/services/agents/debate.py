@@ -9,6 +9,7 @@ analyst or inventing content.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +39,8 @@ class DebateOutcome:
     thesis: Thesis | None = None
     warnings: list[str] = field(default_factory=list)
     mode: Mode = Mode.LIVE
+    llm_requests: int = 0
+    estimated_tokens: int = 0
 
 
 def _as_str(value: Any, limit: int = 2000) -> str:
@@ -81,10 +84,24 @@ class DebateService:
     def __init__(self, settings: Settings, llm: LLMClient | None) -> None:
         self._settings = settings
         self._llm = llm
+        self._request_count = 0
+        self._estimated_tokens = 0
+
+    async def _complete_json(self, system: str, user: str) -> dict[str, Any]:
+        assert self._llm is not None
+        self._request_count += 1
+        self._estimated_tokens += (len(system) + len(user) + 3) // 4
+        result = await self._llm.complete_json(system, user)
+        self._estimated_tokens += (len(json.dumps(result, ensure_ascii=False)) + 3) // 4
+        return result
 
     @property
     def mode(self) -> Mode:
         return Mode.LIVE if self._llm else Mode.FIXTURE
+
+    @property
+    def model_name(self) -> str | None:
+        return self._llm.name if self._llm else None
 
     async def run(
         self,
@@ -95,6 +112,8 @@ class DebateService:
         evidence: list[Evidence],
         quarantined_count: int,
     ) -> DebateOutcome:
+        self._request_count = 0
+        self._estimated_tokens = 0
         outcome = DebateOutcome(mode=self.mode)
         evidence = [item for item in evidence if item.is_trusted]
         validator = ClaimValidator(evidence)
@@ -326,6 +345,8 @@ class DebateService:
         ) or thesis.mode == Mode.FIXTURE:
             outcome.mode = Mode.FIXTURE
         outcome.thesis = thesis
+        outcome.llm_requests = self._request_count
+        outcome.estimated_tokens = self._estimated_tokens
         return outcome
 
     async def _analyst(
@@ -339,7 +360,7 @@ class DebateService:
         evidence_block: str,
     ) -> AgentReport:
         assert self._llm is not None
-        payload = await asyncio.wait_for(self._llm.complete_json(
+        payload = await asyncio.wait_for(self._complete_json(
             prompts.analyst_system_prompt(role),
             prompts.analyst_user_prompt(
                 company_name=company_name,
@@ -364,7 +385,7 @@ class DebateService:
         self, role: AgentRole, opponent_report: AgentReport, evidence_block: str
     ) -> Rebuttal:
         assert self._llm is not None
-        payload = await asyncio.wait_for(self._llm.complete_json(
+        payload = await asyncio.wait_for(self._complete_json(
             prompts.rebuttal_system_prompt(role),
             prompts.rebuttal_user_prompt(
                 opponent=opponent_report.role,
@@ -398,7 +419,7 @@ class DebateService:
             for r in rebuttals
             for point in r.points
         ]
-        payload = await asyncio.wait_for(self._llm.complete_json(
+        payload = await asyncio.wait_for(self._complete_json(
             prompts.JUDGE_SYSTEM_PROMPT,
             prompts.judge_user_prompt(
                 company_name=company_name,

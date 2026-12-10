@@ -99,6 +99,7 @@ class TestForecastService:
         )
         assert forecast.available is True
         assert 0.0 <= forecast.probability <= 1.0
+        assert forecast.direction in {"outperform", "underperform", "undetermined"}
         assert forecast.diagnostics.sample_size >= MIN_LABELLED_ROWS
         assert forecast.diagnostics.base_rate is not None
         assert forecast.horizon_trading_days == 20

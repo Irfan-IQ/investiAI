@@ -107,6 +107,10 @@ function ForecastPanel({ run }: { run: ResearchRun }) {
           <span className="metric__value">{forecast.benchmark}</span>
         </div>
         <div className="metric">
+          <span className="metric__label">Direction</span>
+          <span className="metric__value">{forecast.direction}</span>
+        </div>
+        <div className="metric">
           <span className="metric__label">Calibration</span>
           <span className="metric__value">{forecast.calibration_status}</span>
         </div>
@@ -257,6 +261,16 @@ export function ResearchDashboard({
               Status {run.status} · updated {formatTimestamp(run.updated_at)}
               {run.previous_run_id ? ` · reran from ${run.previous_run_id}` : ""}
             </p>
+            <p className="muted small">
+              Analyst conclusions: {run.execution_metrics.debate_cache_hit ? "reused from unchanged verified inputs" : run.mode === "fixture" ? "deterministic fixture" : "new model calls"}.
+              Model requests this run: {run.execution_metrics.llm_requests}. Estimated tokens: {run.execution_metrics.estimated_tokens}.
+            </p>
+            {run.confidence ? (
+              <p className="muted small">
+                Research sufficiency: {run.confidence.assessment}{run.confidence.abstain ? "; directional thesis withheld" : ""}.
+                {run.confidence.note}
+              </p>
+            ) : null}
             {run.warnings.length ? (
               <details open>
                 <summary>Run warnings ({run.warnings.length})</summary>

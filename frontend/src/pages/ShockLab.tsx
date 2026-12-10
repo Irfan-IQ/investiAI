@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Portfolio, PortfolioReassessment, ResearchRun, RunDiff } from "../types/contracts";
+import type { Portfolio, PortfolioReassessment, ResearchRun, RunDiff, ShockCounterfactual } from "../types/contracts";
 import { ApiError, api } from "../services/api";
 import {
   Card,
@@ -101,6 +101,7 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey, portfolio, onPortfol
   const [resultRun, setResultRun] = useState<ResearchRun | null>(null);
   const [submittedItemId, setSubmittedItemId] = useState<string | null>(null);
   const [reassessment, setReassessment] = useState<PortfolioReassessment | null>(null);
+  const [counterfactual, setCounterfactual] = useState<ShockCounterfactual | null>(null);
 
   if (!run) {
     return (
@@ -116,6 +117,7 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey, portfolio, onPortfol
     setBusy(true);
     setError(null);
     setReassessment(null);
+    setCounterfactual(null);
     try {
       const linkedPortfolioId = portfolio?.run_ids.includes(run.id) ? portfolio.id : undefined;
       const response = await api.injectShock(run.id, text, sourceUrl, eventType, geminiApiKey, linkedPortfolioId);
@@ -123,6 +125,7 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey, portfolio, onPortfol
       setResultRun(response.run);
       setSubmittedItemId(response.item.id);
       setReassessment(response.portfolio_reassessment);
+      setCounterfactual(response.counterfactual);
       if (response.portfolio_reassessment?.event_accepted) {
         onPortfolioUpdated(response.portfolio_reassessment.current);
       }
@@ -213,6 +216,14 @@ export function ShockLab({ run, onRunUpdated, geminiApiKey, portfolio, onPortfol
           <Card title="Before and after">
             <DiffPanel diff={diff} run={resultRun} />
           </Card>
+          {counterfactual ? (
+            <Card title="Counterfactual handling">
+              <p>Accepted path: {counterfactual.accepted_path ? `${counterfactual.accepted_path.label}; statistical probability ${formatPercent(counterfactual.accepted_path.statistical_probability, 1)}` : "unavailable without verification"}.</p>
+              <p>Rejected path: {counterfactual.rejected_path?.label}; statistical probability {formatPercent(counterfactual.rejected_path?.statistical_probability ?? null, 1)}.</p>
+              <p className="muted small">Affected verified evidence: {counterfactual.affected_evidence_ids.length}; affected paper positions: {counterfactual.affected_position_tickers.join(", ") || "none"}.</p>
+              {counterfactual.limitations.map((line) => <p key={line} className="muted small">{line}</p>)}
+            </Card>
+          ) : null}
           {reassessment ? (
             <Card title="Paper portfolio reassessment">
               <p>{reassessment.event_accepted ? "Verified event: constrained paper allocation reassessed." : "Item quarantined: paper allocation unchanged."}</p>

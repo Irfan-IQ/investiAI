@@ -40,6 +40,7 @@ class Forecast(BaseModel):
     benchmark: str
     horizon_trading_days: int
     probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    direction: Literal["outperform", "underperform", "undetermined", "unavailable"] = "unavailable"
     method: str
     calibration_status: CalibrationStatus = CalibrationStatus.UNVALIDATED
     as_of: datetime = Field(default_factory=utc_now)

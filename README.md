@@ -93,28 +93,29 @@ changes.
 | --- | --- | --- |
 | [yfinance](https://github.com/ranaroussi/yfinance) (Yahoo Finance) | End-of-day adjusted price history for `*.NS` tickers and `^NSEI` | **Delayed, not real-time.** The UI and API both state this. Subject to Yahoo's terms; used here for non-commercial educational research. |
 | Google News RSS (India edition) | Recent attributed headlines and RSS summaries | Headline and summary only; full article bodies are not fetched. The originating publisher is read from the RSS `<source>` element, since Google News is a syndicator. |
+| Official exchange/company filing URLs | Explicit filing ingestion | PDF/HTML passages are extracted only from allowlisted exchange or configured company domains. URL discovery is not automatic. Publication time may be unavailable. |
 | Judge-submitted feed items | Market Shock Lab | Arbitrary text with an optional URL. Treated as untrusted data; the declared `event_type` is recorded as a hint and never used for routing or verification. |
 
 Every claim in the UI links to the document and passage it came from. Nothing is cited
 that was not actually retrieved.
 
-**Not yet integrated:** company filings. `SourceType.FILING` exists in the contracts and
-the ingestion interface accommodates it, but no filings provider is wired up. The system
-reports this rather than implying filings were read.
+Company filings are fetched only for configured company URLs or explicit `filing_urls`
+on a research request. The adapter verifies allowed hosts and extracts inspectable
+PDF/HTML passages. Automatic exchange announcement discovery remains unimplemented.
 
 ---
 
 ## Models and AI assistant disclosure
 
-- **Analyst and judge agents:** provider-agnostic adapter supporting Anthropic
-  (`claude-sonnet-5-5` by default) and OpenAI (`gpt-4o-mini` by default) over plain HTTP,
+- **Analyst and judge agents:** provider-agnostic adapter supporting Anthropic,
+  OpenAI and Gemini over plain HTTP,
   selected by `LLM_PROVIDER` plus the matching API key.
 - **Forecasting:** scikit-learn `LogisticRegression` and a transparent empirical base
   rate. No LLM is involved in any number.
 - **Portfolio:** deterministic Python. No LLM is involved in any weight or risk figure.
-- **AI coding assistant:** this repository was written with **Claude Code (Claude Opus)**
-  as a coding assistant. All architecture decisions, verification rules and tests were
-  reviewed and executed locally.
+- **AI coding assistants:** Claude Code and OpenAI Codex were used to develop and review
+  this repository. Offline tests were executed locally; live model behavior has not been
+  validated in this integration pass.
 
 ### Fixture mode
 
@@ -156,7 +157,7 @@ backend/app/
     agents/            LLM adapter, prompts, fixtures, debate orchestration
     forecasting/       features, forecast engine, scenario overlay
     portfolio/         allocation, constraints, stress
-    research/          pipeline orchestration and run diffing
+    research/          pipeline orchestration, run diffing, provenance and decision intelligence
   repositories/        persistence protocol + in-memory implementation
 frontend/src/
   types/contracts.ts   TypeScript mirror of the Pydantic contracts
@@ -174,6 +175,9 @@ frontend/src/
 | POST | `/api/research/runs` | Start a research run (`{ticker, gemini_api_key?}`) |
 | GET | `/api/research/runs` | Recent runs |
 | GET | `/api/research/runs/{id}` | One run |
+| GET | `/api/research/runs/{id}/graph` | Claim-to-passage dependency graph |
+| GET | `/api/research/runs/{id}/impact/{evidence_id}` | Conservative impact trace; optional `portfolio_id` query |
+| GET | `/api/research/runs/{id}/audit` | Chronological decision history across run versions |
 | POST | `/api/research/runs/{id}/shock` | Inject a feed item and re-run (`{text, source_url?, event_type?, portfolio_id?, gemini_api_key?}`) |
 | POST | `/api/portfolio` | Build a paper portfolio (`{run_ids, virtual_capital?, constraints?}`) |
 | POST | `/api/portfolio/stress` | Re-stress a portfolio |
@@ -191,6 +195,23 @@ match verified provider text and any supplied URL must match its source. Quarant
 are linked to the submission through `origin_id`. The diff compares evidence hashes,
 baseline probability and annualised volatility over 20 sessions. A missing value means
 the corresponding comparison is unavailable. Portfolio stress is a separate operation.
+
+Each completed run also includes `dependency_graph`, rule-based `confidence`,
+`execution_metrics` and `audit_events`. Graph edges show explicit claim citations and
+possible downstream use; they do not prove causation. Evidence impact identifies claims,
+statistical forecasts, scenario overlays and linked paper portfolios that may require
+reassessment after invalidation. Confidence is a qualitative sufficiency assessment,
+not a calibrated probability. If verified documents or the benchmark forecast are
+insufficient, the Judge outlook abstains while the statistical forecast remains visible.
+
+Shock responses include `counterfactual`: an accepted event shows the actual verified
+path and a clearly labelled previous-snapshot rejection path. For a quarantined event,
+the hypothetical acceptance path is unavailable because inventing an outcome would
+fabricate evidence. A rejected event reuses validated analyst and Judge conclusions only
+when current trusted provider evidence, market observation and model mode match. Cited
+evidence IDs are rebound to the new run; verified events always recompute the debate.
+`execution_metrics` records the cache decision, model request count, estimated token
+count and elapsed time. Token estimates use characters and are not provider billing.
 
 Supply `portfolio_id` from a portfolio built with the parent run to receive
 `portfolio_reassessment`. It contains complete `previous` and `current` portfolio
@@ -314,13 +335,14 @@ presentation rounding cannot push a sector above its cap.
 
 ```bash
 cd backend
-.venv/bin/python -m pytest -m "not live"   # 118 tests, no network
-.venv/bin/python -m pytest -m live         # 6 tests, hits yfinance + Google News
+.venv/bin/python -m pytest -m "not live"   # deterministic; no network or paid model calls
+.venv/bin/python -m pytest -m live         # 6 external-provider tests; requires network
 cd ../frontend && npm run build            # type-check + production build
 ```
 
-Latest local run: **118 offline tests passed**, **6 live provider tests passed**,
-frontend production build clean.
+See `FINAL_AUDIT.md` for the latest exact offline test and build results. Live provider
+tests and paid LLM tests require separate credentials/network access and are not part of
+the deterministic suite.
 
 Coverage maps to the acceptance criteria:
 
@@ -342,8 +364,8 @@ Coverage maps to the acceptance criteria:
 
 These are real and we would rather state them than paper over them.
 
-- **No filings ingestion.** Price history and headline-level news only. Valuation,
-  guidance and segment data are absent, so analyst reasoning is thin on fundamentals.
+- **Filings require known URLs.** PDF/HTML extraction is implemented, but automatic
+  NSE/BSE filing discovery is absent. Many runs therefore rely on price and news only.
 - **Prices are end-of-day and delayed.** Nothing here is a real-time quote.
 - **News is headline plus RSS summary.** Full article bodies are not retrieved, so a claim
   is only ever supported to headline depth.
@@ -366,7 +388,6 @@ These are real and we would rather state them than paper over them.
 
 ## Remaining work
 
-1. Wire a filings source (BSE/NSE corporate announcements) through the existing ingestion
-   interface so claims can cite primary documents.
+1. Discover current filings from an exchange API, subject to source terms and provider reliability.
 2. Strengthen the forecast: cross-sectional features and a walk-forward evaluation, so a
    conditional model can earn a `backtested` calibration status honestly.
