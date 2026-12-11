@@ -192,6 +192,20 @@ External access could not be confirmed while editing this README. Before relying
 
 Broader official filing discovery beyond the five configured investor-page starters, deeper article access where licensing permits, and a longer walk-forward forecast evaluation would make the research stronger. These are **future work**, not current features. Shared gateway quotas and authentication would be needed for a larger public deployment.
 
+## References & Research
+
+The following research papers provide the academic foundation and supporting literature for InvestiAI.
+
+1. **Analysing the Behavioural Finance Impact of Fake News on Financial Markets**  
+   Bryan Fong (2021)  
+   [Read Research Paper (PDF)](research-papers/Bryan_Fong-Financial Analysis Report.pdf)
+
+2. **FinBERT: Financial Sentiment Analysis with Pre-trained Language Models**  
+   Dogu Araci (2019)  
+   [Read Research Paper (PDF)](research-papers/FinBERT-Financial Assessment.pdf)
+
+These references explore financial misinformation, investor behaviour and NLP-based financial sentiment analysis, supporting the motivation behind InvestiAI.
+
 ## Developers and AI assistance
 
 **Developers:** Adhitya R · Siddharth Krishna S · Irfan Ul Haq N
