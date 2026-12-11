@@ -198,11 +198,11 @@ The following research papers provide the academic foundation and supporting lit
 
 1. **Analysing the Behavioural Finance Impact of Fake News on Financial Markets**  
    Bryan Fong (2021)  
-   [Read Research Paper (PDF)](research-papers/Bryan_Fong-Financial Analysis Report.pdf)
+   [Read Research Paper (PDF)](research-papers/Bryan_Fong-Financial_Analysis_Report.pdf)
 
 2. **FinBERT: Financial Sentiment Analysis with Pre-trained Language Models**  
    Dogu Araci (2019)  
-   [Read Research Paper (PDF)](research-papers/FinBERT-Financial Assessment.pdf)
+   [Read Research Paper (PDF)](research-papers/FinBERT-Financial_Assessment.pdf)
 
 These references explore financial misinformation, investor behaviour and NLP-based financial sentiment analysis, supporting the motivation behind InvestiAI.
 
